@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+db=(docker compose exec -T db)
+if [[ ${HOMEMON_NATIVE_PG:-0} == 1 ]]; then
+  : "${PGHOST:?Set PGHOST for native PostgreSQL}"
+  db=()
+fi
 umask 077
 cd "${HOMEMON_DIR:-/opt/homemon}"
 mkdir -p backups
@@ -7,7 +12,7 @@ exec 9>backups/.backup.lock
 flock -n 9 || exit 1
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 file="backups/homemon-${stamp}.dump"
-docker compose exec -T db pg_dump -U homemon -d homemon -Fc > "${file}.tmp"
+"${db[@]}" pg_dump -U homemon -d homemon -Fc > "${file}.tmp"
 test -s "${file}.tmp"
 mv "${file}.tmp" "$file"
 sha256sum "$file" > "${file}.sha256"

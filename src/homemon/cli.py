@@ -56,6 +56,7 @@ def main() -> None:
     if args.command in {"dashboard", "demo"}:
         from homemon.tui.app import Dashboard
 
+        logging.getLogger("httpx").setLevel(logging.WARNING)
         Dashboard(args.url, args.token, args.command == "demo").run()
     elif args.command == "agent":
         token = os.environ.get("HOMEMON_DEVICE_TOKEN", "")

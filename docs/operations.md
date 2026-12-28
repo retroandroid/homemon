@@ -25,7 +25,7 @@ set -a; . ./.env; set +a
 bash scripts/verify-restore.sh backups/homemon-YYYYMMDDTHHMMSSZ.dump
 ```
 
-This creates a disposable database on the same PostgreSQL server, validates the checksum, restores with `pg_restore --exit-on-error`, checks schema and counts, then runs API readiness/inventory queries against that database. A trap removes only the disposable database. It does not replace production or publish fake samples. It requires free space for a second copy and the current API to be compatible with the backup's schema. For an older backup, use the matching image digest. Copy dumps and their sidecars without changing their relative paths, or regenerate a trusted local checksum manifest after secure transfer.
+This creates a disposable database on the same PostgreSQL server, validates the checksum, restores with `pg_restore --exit-on-error`, checks schema and counts, then runs API readiness/inventory queries against that database. A trap removes only the disposable database. It does not replace production or publish fake samples. It requires free space for a second copy and the current API to be compatible with the backup's schema. For an older backup, use the matching image digest. Copy the dump and its .sha256 sidecar together. Verification hashes the selected dump even if its original path has changed.
 
 `make restore FILE=... TARGET=restore_test` requires an already-created explicit target and refuses the production database name. Never test restoration on the only copy of your data.
 
@@ -67,3 +67,8 @@ Migrations must use expand/contract: add nullable/defaulted columns and new tabl
 | Database growth | Retention job/database errors, vacuum and indexes; deletion frees space for reuse but may not shrink files |
 
 Performance numbers are not capacity promises. No full server resource benchmark has run here because the Docker daemon is unavailable. The configured caps are planning bounds (API 256 MiB, PostgreSQL 512 MiB, optional observability plus TLS about 896 MiB), not measured RSS. Start with 2 CPU cores, 2–4 GiB RAM and SSD space, then measure ingestion volume and query latency. JSON sample size depends strongly on the number of sensors/interfaces. Estimate storage as sample bytes × enrolled hosts × 86400 / interval × retention, then add database/index/WAL/backup overhead; confirm with `pg_total_relation_size`, not the estimate alone.
+
+
+For local Compose use, set `HOMEMON_TEXTFILE_DIR=./.secrets/textfile` in .env and create that directory before starting node exporter. Run `make backup` to publish the success timestamp there. Run `bash scripts/verify-restore.sh backups/NAME.dump` from the checkout. Compose supplies the database credentials inside the API container.
+
+For a native PostgreSQL drill with the same homemon database and role, set `HOMEMON_NATIVE_PG=1`, `PGHOST`, `HOMEMON_DIR`, `HOMEMON_DATABASE_URL` and `HOMEMON_ADMIN_TOKEN`. Use a matching PostgreSQL client toolset and the project Python environment. The role needs CREATEDB for disposable verification.

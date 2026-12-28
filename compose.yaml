@@ -73,7 +73,7 @@ services:
     command: ['--path.rootfs=/host', '--collector.textfile.directory=/textfile']
     volumes:
       - /:/host:ro,rslave
-      - /var/lib/node_exporter/textfile_collector:/textfile:ro
+      - ${HOMEMON_TEXTFILE_DIR:-/var/lib/node_exporter/textfile_collector}:/textfile:ro
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

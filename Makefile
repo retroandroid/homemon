@@ -30,9 +30,9 @@ migrate:
 enroll-device:
 	$(UV) run --locked homemon enroll-device --name '$(NAME)'
 dashboard:
-	$(UV) run --locked homemon dashboard
+	$(UV) run --locked $(if $(wildcard .env),--env-file .env) homemon dashboard
 backup:
-	HOMEMON_DIR="$(CURDIR)" bash scripts/backup.sh
+	HOMEMON_DIR="$(CURDIR)" $(UV) run --locked $(if $(wildcard .env),--env-file .env) bash scripts/backup.sh
 restore:
 	bash scripts/restore.sh '$(FILE)' '$(TARGET)'
 deploy-staging:

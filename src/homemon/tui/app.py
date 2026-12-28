@@ -21,6 +21,7 @@ from homemon.agent.runner import validate_url
 
 
 class Dashboard(App[None]):
+    AUTO_FOCUS = "#devices"
     TITLE = "HomeMon • enrolled network"
     CSS = """
     Screen { background: #0a111e; color: #d5e4f7; }
@@ -77,6 +78,9 @@ class Dashboard(App[None]):
         self.query_one(DataTable).add_columns("Device", "State", "CPU", "Alerts")
         self.set_interval(5, self.action_refresh)
         self.action_refresh()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self.query_one(DataTable).focus()
 
     def action_search(self) -> None:
         self.query_one(Input).focus()

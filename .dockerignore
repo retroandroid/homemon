@@ -4,3 +4,8 @@
 **/__pycache__
 backups
 *.db*
+
+.secrets/
+infra/ansible/vault.yml
+infra/ansible/inventory.yml
+dist/
