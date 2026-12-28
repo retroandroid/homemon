@@ -1,0 +1,92 @@
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from homemon.agent.collectors import LinuxCollector, sensors
+from homemon.agent.runner import Buffer, validate_url
+from homemon.shared.schema import Reading, Sample
+
+
+def sample():
+    return Sample(boot_id="fixture", uptime_s=1, specs={}, readings={}, interfaces=[])
+
+
+def test_durable_bounded_buffer(tmp_path):
+    path = tmp_path / "queue.db"
+    queue = Buffer(path, 2)
+    first, second, third = sample(), sample(), sample()
+    assert queue.add(first) == 0
+    assert queue.add(second) == 0
+    assert queue.add(third) == 1
+    queue.close()
+    queue = Buffer(path, 2)
+    assert queue.depth() == 2
+    rows = queue.pending()
+    assert str(second.sample_id) in rows[0][1]
+    queue.ack(rows[0][0])
+    assert queue.depth() == 1
+    queue.close()
+
+
+def test_fixture_sensors(tmp_path):
+    import shutil
+
+    shutil.copytree(Path(__file__).parent / "fixtures/sys", tmp_path / "sys")
+    readings = sensors(tmp_path / "sys")
+    assert next(v.value for k, v in readings.items() if "temp1_input" in k) == 63.5
+    assert next(v.value for k, v in readings.items() if "power1_average" in k) == 142.5
+    assert next(v.value for k, v in readings.items() if "fan1_input" in k) == 1200
+
+
+def test_counter_reset_does_not_make_negative_rates(tmp_path):
+    collector = LinuxCollector(sys_root=tmp_path, proc_root=tmp_path)
+    from collections import namedtuple
+
+    counter = namedtuple(
+        "Counter",
+        "bytes_sent bytes_recv packets_sent packets_recv errin errout dropin dropout",
+    )
+    with patch(
+        "psutil.net_io_counters",
+        side_effect=[
+            {"eth0": counter(200, 100, 0, 0, 0, 0, 0, 0)},
+            {"eth0": counter(300, 200, 0, 0, 0, 0, 0, 0)},
+            {"eth0": counter(1, 1, 0, 0, 0, 0, 0, 0)},
+        ],
+    ):
+        assert collector.collect().interfaces[0].rx_bytes_s is None
+        assert collector.collect().interfaces[0].rx_bytes_s >= 0
+        assert collector.collect().interfaces[0].rx_bytes_s is None
+
+
+def test_unavailable_requires_reason_and_tls():
+    with pytest.raises(ValueError):
+        Reading(unit="W", source="none")
+    with pytest.raises(ValueError):
+        validate_url("http://192.168.1.5")
+    validate_url("https://monitor.example")
+    validate_url("http://127.0.0.1:8000")
+
+
+def test_missing_sensor_is_explicit_and_iw_is_read_only(tmp_path):
+    from subprocess import CompletedProcess
+
+    from homemon.agent.collectors import wifi_link
+
+    with (
+        patch("homemon.agent.collectors.shutil.which", return_value="/usr/sbin/iw"),
+        patch(
+            "homemon.agent.collectors.subprocess.run",
+            return_value=CompletedProcess(
+                [], 0, "signal: -55 dBm\n tx bitrate: 866.7 MBit/s\n"
+            ),
+        ) as query,
+    ):
+        assert wifi_link("wlan0")[:2] == (-55, 866.7)
+        assert query.call_args.args[0] == ["/usr/sbin/iw", "dev", "wlan0", "link"]
+    with patch("psutil.net_io_counters", return_value={}):
+        sample = LinuxCollector(sys_root=tmp_path, proc_root=tmp_path).collect()
+    assert sample.readings["gpu.utilization"].value is None
+    assert sample.readings["gpu.utilization"].reason
+    assert sample.readings["power.wall"].value is None

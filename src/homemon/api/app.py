@@ -1,0 +1,347 @@
+import hashlib
+import hmac
+import json
+import logging
+import secrets
+import time
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any
+from uuid import uuid4
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    Counter,
+    Gauge,
+    Histogram,
+    generate_latest,
+)
+from sqlalchemy import delete, select, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session as DBSession
+
+from homemon.api.config import settings
+from homemon.api.db import Device, Session, Telemetry
+from homemon.shared.schema import AlertRule, Enrollment, Sample
+
+REQUESTS = Counter(
+    "homemon_requests_total", "API requests", ["method", "route", "status"]
+)
+LATENCY = Histogram("homemon_request_seconds", "API latency", ["route"])
+INGEST = Counter("homemon_samples_total", "Samples", ["result"])
+BUFFER = Gauge(
+    "homemon_agent_buffer_ratio", "Last reported agent buffer pressure", ["device_id"]
+)
+DROPPED = Gauge(
+    "homemon_agent_dropped_total_reported",
+    "Last reported process-lifetime agent drops",
+    ["device_id"],
+)
+DELAY = Histogram("homemon_reporting_delay_seconds", "Sample reporting delay")
+DB_ERRORS = Counter("homemon_database_errors_total", "Database failures")
+STALE = Gauge("homemon_stale_devices", "Offline enrolled devices")
+OFFLINE = Counter("homemon_offline_events_total", "Device transitions to offline")
+BUILD = Gauge("homemon_build_info", "Deployment version", ["version", "deployment"])
+BUILD.labels(settings.version, settings.deployment).set(1)
+log = logging.getLogger("homemon")
+
+
+def db() -> Iterator[DBSession]:
+    with Session() as session:
+        yield session
+
+
+DB = Annotated[DBSession, Depends(db)]
+
+
+def admin(authorization: Annotated[str, Header()] = "") -> None:
+    if not settings.admin_token or not hmac.compare_digest(
+        authorization, f"Bearer {settings.admin_token}"
+    ):
+        raise HTTPException(401, "Administrator credential required")
+
+
+def digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+async def maintenance() -> None:
+    import asyncio
+
+    previous: set[str] = set()
+    while True:
+        try:
+            with Session() as session:
+                now = datetime.now(UTC)
+                session.execute(
+                    delete(Telemetry).where(
+                        Telemetry.captured_at
+                        < now - timedelta(days=settings.retention_days)
+                    )
+                )
+                devices = session.scalars(
+                    select(Device).where(Device.revoked.is_(False))
+                ).all()
+                stale = {
+                    d.id
+                    for d in devices
+                    if d.last_contact is None
+                    or (now - utc(d.last_contact)).total_seconds()
+                    > d.alert_rule.get("stale_after_s", 120)
+                }
+                STALE.set(len(stale))
+                OFFLINE.inc(len(stale - previous))
+                previous = stale
+                session.commit()
+        except SQLAlchemyError:
+            DB_ERRORS.inc()
+            log.error('{"event":"maintenance_database_failure"}')
+        await asyncio.sleep(30)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    import asyncio
+
+    if len(settings.admin_token) < 32:
+        raise RuntimeError("HOMEMON_ADMIN_TOKEN must contain at least 32 characters")
+    if settings.retention_days < 1:
+        raise RuntimeError("retention_days must be positive")
+    task = asyncio.create_task(maintenance())
+    yield
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+
+app = FastAPI(title="HomeMon", version="0.1.0", lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_failure(request: Request, exc: RequestValidationError) -> Response:
+    if request.url.path.endswith("/samples"):
+        INGEST.labels("schema_rejected").inc()
+    return await request_validation_exception_handler(request, exc)
+
+
+@app.middleware("http")
+async def observe(request: Request, call_next: Any) -> Response:
+    request_id = str(uuid4())
+    if request.method in {"POST", "PUT"}:
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > 1048576:
+                INGEST.labels("size_rejected").inc()
+                return Response(status_code=413, content="Request exceeds 1 MiB")
+        request._body = bytes(body)
+    start = time.monotonic()
+    status = 500
+    try:
+        response: Response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    except SQLAlchemyError:
+        status = 503
+        DB_ERRORS.inc()
+        return Response(
+            status_code=503,
+            content="Database unavailable",
+            headers={"X-Request-ID": request_id},
+        )
+    finally:
+        route = getattr(request.scope.get("route"), "path", "unmatched")
+        REQUESTS.labels(request.method, route, str(status)).inc()
+        LATENCY.labels(route).observe(time.monotonic() - start)
+        log.info(
+            json.dumps(
+                {
+                    "request_id": request_id,
+                    "route": route,
+                    "status": status,
+                    "device_id": getattr(request.state, "device_id", None),
+                }
+            )
+        )
+
+
+@app.get("/health/live")
+def live() -> dict[str, str]:
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def ready(session: DB) -> dict[str, str]:
+    session.execute(text("SELECT id FROM devices LIMIT 1"))
+    return {"status": "ready"}
+
+
+@app.get("/metrics", dependencies=[Depends(admin)])
+def metrics() -> Response:
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.post("/v1/devices", dependencies=[Depends(admin)], status_code=201)
+def enroll(body: Enrollment, session: DB) -> dict[str, str]:
+    token = secrets.token_urlsafe(32)
+    device = Device(
+        id=str(uuid4()),
+        name=body.name,
+        token_hash=digest(token),
+        alert_rule=AlertRule().model_dump(),
+    )
+    session.add(device)
+    session.commit()
+    return {"id": device.id, "token": token}
+
+
+def get_device(device_id: str, session: DBSession) -> Device:
+    device = session.get(Device, device_id)
+    if device is None:
+        raise HTTPException(404, "Unknown device")
+    return device
+
+
+@app.post("/v1/devices/{device_id}/rotate", dependencies=[Depends(admin)])
+def rotate(device_id: str, session: DB) -> dict[str, str]:
+    device = get_device(device_id, session)
+    if device.revoked:
+        raise HTTPException(409, "Revoked devices must be re-enrolled")
+    token = secrets.token_urlsafe(32)
+    device.token_hash = digest(token)
+    session.commit()
+    return {"token": token}
+
+
+@app.delete("/v1/devices/{device_id}", dependencies=[Depends(admin)])
+def revoke(device_id: str, session: DB) -> dict[str, bool]:
+    device = get_device(device_id, session)
+    device.revoked = True
+    session.commit()
+    return {"revoked": True}
+
+
+@app.put("/v1/devices/{device_id}/alert", dependencies=[Depends(admin)])
+def configure_alert(device_id: str, rule: AlertRule, session: DB) -> dict[str, Any]:
+    device = get_device(device_id, session)
+    device.alert_rule = rule.model_dump()
+    session.commit()
+    return device.alert_rule
+
+
+@app.post("/v1/devices/{device_id}/samples")
+def ingest(
+    device_id: str,
+    sample: Sample,
+    session: DB,
+    request: Request,
+    authorization: Annotated[str, Header()] = "",
+) -> dict[str, str]:
+    device = get_device(device_id, session)
+    if (
+        not authorization.startswith("Bearer ")
+        or device.revoked
+        or not hmac.compare_digest(
+            device.token_hash, digest(authorization.removeprefix("Bearer "))
+        )
+    ):
+        INGEST.labels("unauthorized").inc()
+        raise HTTPException(401, "Invalid device credential")
+    request.state.device_id = device_id
+    now = datetime.now(UTC)
+    age = (now - sample.captured_at).total_seconds()
+    if age < -60 or age > settings.retention_days * 86400:
+        INGEST.labels("timestamp_rejected").inc()
+        raise HTTPException(422, "Timestamp outside permitted retention/future window")
+    record = Telemetry(
+        device_id=device_id,
+        sample_id=str(sample.sample_id),
+        captured_at=sample.captured_at,
+        received_at=now,
+        payload=sample.model_dump(mode="json"),
+    )
+    session.add(record)
+    device.last_contact = now
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        existing = session.scalar(
+            select(Telemetry).where(
+                Telemetry.device_id == device_id,
+                Telemetry.sample_id == str(sample.sample_id),
+            )
+        )
+        if existing is None:
+            raise
+        if existing.payload != sample.model_dump(mode="json"):
+            raise HTTPException(
+                409, "Sample ID reused with different content"
+            ) from None
+        INGEST.labels("duplicate").inc()
+        return {"status": "duplicate"}
+    INGEST.labels("accepted").inc()
+    DELAY.observe(max(0, age))
+    BUFFER.labels(device_id).set(
+        sample.agent_status.buffer_depth / sample.agent_status.buffer_capacity
+    )
+    DROPPED.labels(device_id).set(sample.agent_status.dropped_total)
+    return {"status": "accepted"}
+
+
+@app.get("/v1/devices", dependencies=[Depends(admin)])
+def devices(session: DB) -> list[dict[str, Any]]:
+    now = datetime.now(UTC)
+    result = []
+    for device in session.scalars(select(Device).order_by(Device.name)):
+        latest = session.scalar(
+            select(Telemetry)
+            .where(Telemetry.device_id == device.id)
+            .order_by(Telemetry.captured_at.desc())
+            .limit(1)
+        )
+        stale = device.last_contact is None or (
+            now - utc(device.last_contact)
+        ).total_seconds() > device.alert_rule.get("stale_after_s", 120)
+        alerts = ["Device offline / stale"] if stale else []
+        if latest:
+            metric = device.alert_rule.get("metric", "cpu.utilization")
+            value = latest.payload["readings"].get(metric, {}).get("value")
+            if value is not None and value > device.alert_rule.get("threshold", 90):
+                alerts.append(f"{metric} above threshold")
+        result.append(
+            {
+                "id": device.id,
+                "name": device.name,
+                "revoked": device.revoked,
+                "last_contact": device.last_contact,
+                "stale": stale,
+                "alerts": alerts,
+                "alert_rule": device.alert_rule,
+                "latest": latest.payload if latest else None,
+            }
+        )
+    return result
+
+
+@app.get("/v1/devices/{device_id}/history", dependencies=[Depends(admin)])
+def history(device_id: str, session: DB, limit: int = 120) -> list[dict[str, Any]]:
+    get_device(device_id, session)
+    rows = session.scalars(
+        select(Telemetry)
+        .where(Telemetry.device_id == device_id)
+        .order_by(Telemetry.captured_at.desc())
+        .limit(max(1, min(limit, 1000)))
+    ).all()
+    return [row.payload for row in reversed(rows)]
