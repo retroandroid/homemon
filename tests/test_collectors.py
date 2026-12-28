@@ -90,3 +90,25 @@ def test_missing_sensor_is_explicit_and_iw_is_read_only(tmp_path):
     assert sample.readings["gpu.utilization"].value is None
     assert sample.readings["gpu.utilization"].reason
     assert sample.readings["power.wall"].value is None
+
+
+def test_rapl_power_is_delta_measured_and_reset_is_unavailable(tmp_path):
+    domain = tmp_path / "class/powercap/intel-rapl:0"
+    domain.mkdir(parents=True)
+    (domain / "name").write_text("package-0")
+    (domain / "energy_uj").write_text("1000000")
+    collector = LinuxCollector(sys_root=tmp_path, proc_root=tmp_path)
+    with (
+        patch("psutil.net_io_counters", return_value={}),
+        patch("homemon.agent.collectors.time.monotonic", side_effect=[10, 20, 30]),
+    ):
+        assert collector.collect().readings["cpu.power"].value is None
+        (domain / "energy_uj").write_text("901000000")
+        measured = collector.collect().readings["cpu.power"]
+        assert measured.value == 90
+        assert measured.kind == "measured"
+        assert "not wall power" in measured.scope
+        (domain / "energy_uj").write_text("100")
+        reset = collector.collect().readings["cpu.power"]
+        assert reset.value is None
+        assert "reset or wrapped" in reset.reason

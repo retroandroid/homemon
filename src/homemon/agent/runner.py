@@ -99,6 +99,8 @@ def run(
                 dropped_total += dropped
                 if time.monotonic() >= retry_at:
                     for seq, body in buffer.pending():
+                        if stop.is_set():
+                            break
                         try:
                             response = client.post(
                                 f"{url}/v1/devices/{device_id}/samples",

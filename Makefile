@@ -43,7 +43,7 @@ infra-check:
 	$(UV) run --locked yamllint .github infra compose.yaml compose.dev.yaml .yamllint.yml
 	cd infra/ansible && $(UV) run --project ../.. --locked ansible-playbook -i inventory.example.yml site.yml --syntax-check
 	$(UV) run --locked ansible-lint infra/ansible/site.yml
-	bash -n scripts/*.sh
+	for script in scripts/*.sh; do bash -n "$$script"; done
 	docker compose --env-file .env.example config --quiet
 vertical-smoke:
 	$(UV) run --locked python scripts/vertical_smoke.py

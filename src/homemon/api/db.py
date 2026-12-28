@@ -44,7 +44,10 @@ engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,
     pool_timeout=5,
-    connect_args={"connect_timeout": 5}
+    connect_args={
+        "connect_timeout": 5,
+        "options": "-c statement_timeout=15000 -c lock_timeout=5000",
+    }
     if settings.database_url.startswith("postgresql")
     else {},
 )

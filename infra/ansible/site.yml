@@ -15,6 +15,9 @@
           - vault_postgres_password is defined
           - vault_admin_token is defined
           - vault_grafana_password is defined
+          - vault_postgres_password is match('^[a-f0-9]{64}$')
+          - vault_admin_token is match('^[a-f0-9]{64}$')
+          - vault_grafana_password is match('^[a-f0-9]{64}$')
         fail_msg: 'Provide image digest and encrypted Ansible Vault variables'
       no_log: true
   roles:

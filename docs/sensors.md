@@ -8,7 +8,7 @@
 | CPU temperatures | hwmon coretemp/k10temp temp*_input and labels | Kernel module/access required; never load modules automatically |
 | AMD GPU identity/utilization/VRAM/clock | DRM vendor 0x1002, gpu_busy_percent, mem_info_vram_*, read pp_dpm_sclk | Accessible driver files only; no GPU marketing-name database |
 | Temperature, RPM, component power | hwmon temp, fan, power input/average; kernel labels retained | Units converted from kernel ABI; no invented fallback |
-| CPU package power | Explicitly unavailable | Energy-counter sampling not implemented; TDP is not power |
+| CPU package power | Readable RAPL package energy counter delta / monotonic interval | No permissions escalation; first reading and observed reset/wrap unavailable; very long sampling gaps may miss multiple counter wraps; TDP is not power |
 | Whole-device wall power | Explicitly unavailable | Requires an authorized smart-plug adapter; component watts cannot replace wall watts |
 | Interface totals/rates | psutil /proc/net/dev, monotonic delta | Includes LAN, VPN, virtual traffic; sums can double-count |
 | Network hardware/link | sysfs driver/MAC, psutil link speed | Query denied or driver absence yields a reason |

@@ -91,6 +91,7 @@ class LinuxCollector:
         self.sys_root = sys_root
         self.proc_root = proc_root
         self.previous: dict[str, tuple[int, int, float, str]] = {}
+        self.previous_energy: dict[str, tuple[float, float, str]] = {}
         psutil.cpu_percent(interval=None)  # prime delta measurement
 
     def collect(self) -> Sample:
@@ -119,7 +120,7 @@ class LinuxCollector:
             "cpu.power": Reading(
                 unit="W",
                 source="none",
-                reason="CPU package power is unavailable without an accessible energy counter; never inferred from TDP",
+                reason="No readable RAPL package energy counter; never inferred from TDP",
             ),
         }
         freq = psutil.cpu_freq()
@@ -130,6 +131,40 @@ class LinuxCollector:
             reason=None if freq else "Kernel exposes no cpufreq reading",
         )
         readings.update(sensors(self.sys_root))
+        for domain in sorted((self.sys_root / "class/powercap").glob("intel-rapl:*")):
+            domain_name = read(domain / "name") or domain.name
+            if not domain_name.startswith("package-"):
+                continue
+            raw_energy = read(domain / "energy_uj")
+            if raw_energy is None:
+                continue
+            try:
+                energy = float(raw_energy)
+            except ValueError:
+                continue
+            old = self.previous_energy.get(str(domain))
+            watts = None
+            reason = "First energy reading; needs a second monotonic interval"
+            if old and old[2] == boot and now > old[1]:
+                if energy >= old[0]:
+                    watts = (energy - old[0]) / 1000000 / (now - old[1])
+                    reason = ""
+                else:
+                    reason = (
+                        "Energy counter reset or wrapped; next valid delta required"
+                    )
+            self.previous_energy[str(domain)] = (energy, now, boot)
+            readings[f"cpu.{domain_name}.power"] = Reading(
+                value=watts,
+                unit="W",
+                source=str(domain / "energy_uj") + " delta / monotonic seconds",
+                reason=reason or None,
+                scope="CPU package average over collection interval; not wall power",
+            )
+            # Keep a useful canonical key for single-package desktop alert rules.
+            if domain_name == "package-0":
+                readings["cpu.power"] = readings[f"cpu.{domain_name}.power"]
+
         gpu_found = False
         specs = {
             "hostname": platform.node(),
@@ -153,7 +188,7 @@ class LinuxCollector:
                 continue
             gpu_found = True
             specs[f"gpu.{card.name}"] = (
-                f"AMD PCI ID {read(device / 'device')}; driver amdgpu"
+                f"AMD PCI ID {read(device / 'device')}; driver={device.joinpath('driver').resolve().name if device.joinpath('driver').exists() else 'unavailable'}"
             )
             for filename, key, unit, scale in [
                 ("gpu_busy_percent", "utilization", "%", 1),
@@ -239,14 +274,19 @@ class LinuxCollector:
                 parts = line.split()
                 if parts and parts[0].rstrip(":") == name:
                     try:
-                        signal = float(parts[3].rstrip("."))
+                        raw_signal = float(parts[3].rstrip("."))
+                        signal = raw_signal if -127 <= raw_signal <= 0 else None
                     except (IndexError, ValueError):
                         pass
             speed = (
                 stats[name].speed if name in stats and stats[name].speed > 0 else None
             )
+            driver_path = self.sys_root / "class/net" / name / "device/driver"
+            driver_name = (
+                driver_path.resolve().name if driver_path.exists() else "unavailable"
+            )
             specs[f"network.{name}"] = (
-                f"driver={Path(self.sys_root / 'class/net' / name / 'device/driver').resolve().name}; MAC={read(self.sys_root / 'class/net' / name / 'address') or 'unavailable'}"
+                f"driver={driver_name}; MAC={read(self.sys_root / 'class/net' / name / 'address') or 'unavailable'}"
             )
             iw_signal, wifi_speed, wifi_reason = wifi_link(name)
             if iw_signal is not None:

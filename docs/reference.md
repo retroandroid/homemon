@@ -6,7 +6,7 @@ Settings are environment variables. `.env` is read by Compose, not automatically
 |---|---|
 | HOMEMON_DATABASE_URL | PostgreSQL SQLAlchemy psycopg URL; host default localhost/homemon |
 | HOMEMON_ADMIN_TOKEN | Required random token, at least 32 characters; startup fails closed |
-| HOMEMON_RETENTION_DAYS | 30, allowed 1–3650; deletion every 30 seconds |
+| HOMEMON_RETENTION_DAYS | 30, allowed 1–3650; up to 10,000 expired rows deleted every 30 seconds |
 | HOMEMON_DEPLOYMENT / HOMEMON_VERSION | development / 0.1.0; platform build metric |
 | HOMEMON_URL | Client URL, localhost:8000; remote URLs must use HTTPS |
 | HOMEMON_DEVICE_ID / HOMEMON_DEVICE_TOKEN | Agent-only enrolled identity |
@@ -18,6 +18,7 @@ Settings are environment variables. `.env` is read by Compose, not automatically
 | HOMEMON_IMAGE | Local homemon:local, or immutable GHCR digest in deployment |
 | HOMEMON_API_PORT | 8000, staging 8001; loopback only |
 | HOMEMON_LAN_IP | 127.0.0.1; explicitly bind private ingress for LAN agents |
+| HOMEMON_TLS_HOST | localhost; explicit DNS name or IP for the internal TLS certificate |
 | PROMETHEUS_PORT / GRAFANA_PORT | 9090 / 3000; loopback only |
 | BACKUP_RETENTION_DAYS | 14 days |
 | HOMEMON_TEXTFILE_DIR | Optional host node-exporter textfile directory |

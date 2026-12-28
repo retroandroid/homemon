@@ -10,7 +10,7 @@ EnvironmentFile=/etc/homemon/agent.env
 ExecStart=/opt/homemon/venv/bin/homemon agent
 Restart=on-failure
 RestartSec=10
-TimeoutStopSec=20
+TimeoutStopSec=40
 StateDirectory=homemon-agent
 UMask=0077
 Environment=HOMEMON_STATE=/var/lib/homemon-agent/buffer.db

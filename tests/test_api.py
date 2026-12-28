@@ -28,9 +28,14 @@ def test_enrollment_rotation_revocation_and_history(client, admin):
     assert client.post(path, json=sample, headers=headers).json() == {
         "status": "accepted"
     }
+    first_contact = client.get("/v1/devices", headers=admin).json()[0]["last_contact"]
     assert client.post(path, json=sample, headers=headers).json() == {
         "status": "duplicate"
     }
+    assert (
+        client.get("/v1/devices", headers=admin).json()[0]["last_contact"]
+        > first_contact
+    )
     changed = {**sample, "uptime_s": 11}
     assert client.post(path, json=changed, headers=headers).status_code == 409
     assert (

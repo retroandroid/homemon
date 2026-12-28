@@ -73,37 +73,45 @@ def utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+def maintenance_tick(previous: set[str]) -> set[str]:
+    try:
+        with Session() as session:
+            now = datetime.now(UTC)
+            expired = (
+                select(Telemetry.id)
+                .where(
+                    Telemetry.captured_at
+                    < now - timedelta(days=settings.retention_days)
+                )
+                .limit(10000)
+            )
+            session.execute(delete(Telemetry).where(Telemetry.id.in_(expired)))
+            devices = session.scalars(
+                select(Device).where(Device.revoked.is_(False))
+            ).all()
+            stale = {
+                d.id
+                for d in devices
+                if d.last_contact is None
+                or (now - utc(d.last_contact)).total_seconds()
+                > d.alert_rule.get("stale_after_s", 120)
+            }
+            session.commit()
+            STALE.set(len(stale))
+            OFFLINE.inc(len(stale - previous))
+            return stale
+    except SQLAlchemyError:
+        DB_ERRORS.inc()
+        log.error('{"event":"maintenance_database_failure"}')
+        return previous
+
+
 async def maintenance() -> None:
     import asyncio
 
     previous: set[str] = set()
     while True:
-        try:
-            with Session() as session:
-                now = datetime.now(UTC)
-                session.execute(
-                    delete(Telemetry).where(
-                        Telemetry.captured_at
-                        < now - timedelta(days=settings.retention_days)
-                    )
-                )
-                devices = session.scalars(
-                    select(Device).where(Device.revoked.is_(False))
-                ).all()
-                stale = {
-                    d.id
-                    for d in devices
-                    if d.last_contact is None
-                    or (now - utc(d.last_contact)).total_seconds()
-                    > d.alert_rule.get("stale_after_s", 120)
-                }
-                STALE.set(len(stale))
-                OFFLINE.inc(len(stale - previous))
-                previous = stale
-                session.commit()
-        except SQLAlchemyError:
-            DB_ERRORS.inc()
-            log.error('{"event":"maintenance_database_failure"}')
+        previous = await asyncio.to_thread(maintenance_tick, previous)
         await asyncio.sleep(30)
 
 
@@ -289,6 +297,8 @@ def ingest(
             raise HTTPException(
                 409, "Sample ID reused with different content"
             ) from None
+        device.last_contact = now
+        session.commit()
         INGEST.labels("duplicate").inc()
         return {"status": "duplicate"}
     INGEST.labels("accepted").inc()
