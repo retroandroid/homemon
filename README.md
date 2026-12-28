@@ -45,7 +45,7 @@ make down                     # preserves data; `down -v` destroys it
 
 ```sh
 make lint typecheck test infra-check
-# Disposable PostgreSQL only: this target downgrades and upgrades its schema.
+# Disposable PostgreSQL only: the role needs CREATEDB to run migrations in a temporary database.
 export HOMEMON_INTEGRATION_DATABASE_URL='postgresql+psycopg://homemon:PASSWORD@127.0.0.1:5432/homemon_test'
 make integration-test
 make vertical-smoke  # collects only this host; disposable DB required

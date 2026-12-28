@@ -9,6 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   python:
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -31,6 +32,8 @@ jobs:
           enable-cache: true
       - run: uv python install 3.12 && uv sync --locked --python 3.12
       - run: make lint typecheck test integration-test infra-check
+      - name: Exercise Linux collection through PostgreSQL and the live dashboard
+        run: make vertical-smoke
       - name: Audit locked installed dependencies
         run: uv run --locked pip-audit --local --skip-editable
       - name: Build versioned agent and dashboard packages
@@ -40,6 +43,7 @@ jobs:
           name: python-packages
           path: dist/*
   secrets:
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -49,6 +53,7 @@ jobs:
       - name: Scan history for secrets with a checksum-pinned tool
         run: bash scripts/secret-scan.sh
   container:
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -65,10 +70,14 @@ jobs:
       - name: Container and PostgreSQL health smoke
         run: |
           cp .env.example .env
+          python3 scripts/init_env.py
           export HOMEMON_IMAGE=homemon:ci
           docker compose up -d --no-build --wait
           curl --fail --retry 10 --retry-delay 2 http://127.0.0.1:8000/health/ready
           docker compose exec -T api python -c 'from homemon.api.config import settings; import httpx; r=httpx.get("http://127.0.0.1:8000/v1/devices",headers={"Authorization":"Bearer "+settings.admin_token}); r.raise_for_status()'
+          docker compose exec -T -e HOMEMON_URL=http://127.0.0.1:8000 api python - < scripts/remote_smoke.py
+          HOMEMON_DIR="$PWD" bash scripts/backup.sh
+          bash scripts/verify-restore.sh backups/*.dump
           docker save homemon:ci | gzip > image.tar.gz
       - name: Failure diagnostics
         if: failure()

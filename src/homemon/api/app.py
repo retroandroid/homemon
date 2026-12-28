@@ -4,14 +4,15 @@ import json
 import logging
 import secrets
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -50,6 +51,22 @@ BUILD.labels(settings.version, settings.deployment).set(1)
 log = logging.getLogger("homemon")
 
 
+_limits: OrderedDict[str, tuple[float, float]] = OrderedDict()
+_limits_lock = Lock()
+
+
+def allow_sample(device_id: str, now: float) -> bool:
+    # One API worker per home server. Allow a full FIFO batch after downtime.
+    with _limits_lock:
+        credits, last = _limits.pop(device_id, (120.0, now))
+        credits = min(120.0, credits + max(0, now - last) * 2)
+        allowed = credits >= 1
+        _limits[device_id] = (credits - int(allowed), now)
+        if len(_limits) > 4096:
+            _limits.popitem(last=False)
+        return allowed
+
+
 def db() -> Iterator[DBSession]:
     with Session() as session:
         yield session
@@ -60,7 +77,7 @@ DB = Annotated[DBSession, Depends(db)]
 
 def admin(authorization: Annotated[str, Header()] = "") -> None:
     if not settings.admin_token or not hmac.compare_digest(
-        authorization, f"Bearer {settings.admin_token}"
+        authorization.encode(), f"Bearer {settings.admin_token}".encode()
     ):
         raise HTTPException(401, "Administrator credential required")
 
@@ -119,7 +136,7 @@ async def maintenance() -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     import asyncio
 
-    if len(settings.admin_token) < 32:
+    if len(settings.admin_token) < 32 or settings.admin_token.startswith("REPLACE_"):
         raise RuntimeError("HOMEMON_ADMIN_TOKEN must contain at least 32 characters")
     if settings.retention_days < 1:
         raise RuntimeError("retention_days must be positive")
@@ -139,7 +156,7 @@ app = FastAPI(title="HomeMon", version="0.1.0", lifespan=lifespan)
 async def validation_failure(request: Request, exc: RequestValidationError) -> Response:
     if request.url.path.endswith("/samples"):
         INGEST.labels("schema_rejected").inc()
-    return await request_validation_exception_handler(request, exc)
+    return Response(status_code=422, content="Invalid request data")
 
 
 @app.middleware("http")
@@ -159,6 +176,8 @@ async def observe(request: Request, call_next: Any) -> Response:
         response: Response = await call_next(request)
         status = response.status_code
         response.headers["X-Request-ID"] = request_id
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
         return response
     except SQLAlchemyError:
         status = 503
@@ -170,7 +189,14 @@ async def observe(request: Request, call_next: Any) -> Response:
         )
     finally:
         route = getattr(request.scope.get("route"), "path", "unmatched")
-        REQUESTS.labels(request.method, route, str(status)).inc()
+        REQUESTS.labels(
+            request.method
+            if request.method
+            in {"GET", "POST", "DELETE", "PUT", "HEAD", "OPTIONS", "PATCH"}
+            else "OTHER",
+            route,
+            str(status),
+        ).inc()
         LATENCY.labels(route).observe(time.monotonic() - start)
         log.info(
             json.dumps(
@@ -195,8 +221,13 @@ def ready(session: DB) -> dict[str, str]:
     return {"status": "ready"}
 
 
-@app.get("/metrics", dependencies=[Depends(admin)])
-def metrics() -> Response:
+@app.get("/metrics")
+def metrics(authorization: Annotated[str, Header()] = "") -> Response:
+    expected = digest("homemon-metrics-v1:" + settings.admin_token)
+    if not settings.admin_token or not hmac.compare_digest(
+        authorization.encode(), f"Bearer {expected}".encode()
+    ):
+        raise HTTPException(401, "Metrics credential required")
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
@@ -215,7 +246,7 @@ def enroll(body: Enrollment, session: DB) -> dict[str, str]:
 
 
 def get_device(device_id: str, session: DBSession) -> Device:
-    device = session.get(Device, device_id)
+    device = session.get(Device, device_id, with_for_update=True)
     if device is None:
         raise HTTPException(404, "Unknown device")
     return device
@@ -256,9 +287,10 @@ def ingest(
     request: Request,
     authorization: Annotated[str, Header()] = "",
 ) -> dict[str, str]:
-    device = get_device(device_id, session)
+    device = session.get(Device, device_id, with_for_update=True)
     if (
-        not authorization.startswith("Bearer ")
+        device is None
+        or not authorization.startswith("Bearer ")
         or device.revoked
         or not hmac.compare_digest(
             device.token_hash, digest(authorization.removeprefix("Bearer "))
@@ -266,6 +298,11 @@ def ingest(
     ):
         INGEST.labels("unauthorized").inc()
         raise HTTPException(401, "Invalid device credential")
+    if not allow_sample(device_id, time.monotonic()):
+        INGEST.labels("rate_rejected").inc()
+        raise HTTPException(
+            429, "Reporting too frequently", headers={"Retry-After": "1"}
+        )
     request.state.device_id = device_id
     now = datetime.now(UTC)
     age = (now - sample.captured_at).total_seconds()
@@ -285,6 +322,11 @@ def ingest(
         session.commit()
     except IntegrityError:
         session.rollback()
+        device = get_device(device_id, session)
+        if device.revoked or not hmac.compare_digest(
+            device.token_hash, digest(authorization[7:])
+        ):
+            raise HTTPException(401, "Invalid device credential") from None
         existing = session.scalar(
             select(Telemetry).where(
                 Telemetry.device_id == device_id,
@@ -318,7 +360,7 @@ def devices(session: DB) -> list[dict[str, Any]]:
         latest = session.scalar(
             select(Telemetry)
             .where(Telemetry.device_id == device.id)
-            .order_by(Telemetry.captured_at.desc())
+            .order_by(Telemetry.captured_at.desc(), Telemetry.id.desc())
             .limit(1)
         )
         stale = device.last_contact is None or (
@@ -347,11 +389,12 @@ def devices(session: DB) -> list[dict[str, Any]]:
 
 @app.get("/v1/devices/{device_id}/history", dependencies=[Depends(admin)])
 def history(device_id: str, session: DB, limit: int = 120) -> list[dict[str, Any]]:
-    get_device(device_id, session)
+    if session.get(Device, device_id) is None:
+        raise HTTPException(404, "Unknown device")
     rows = session.scalars(
         select(Telemetry)
         .where(Telemetry.device_id == device_id)
-        .order_by(Telemetry.captured_at.desc())
+        .order_by(Telemetry.captured_at.desc(), Telemetry.id.desc())
         .limit(max(1, min(limit, 1000)))
     ).all()
     return [row.payload for row in reversed(rows)]

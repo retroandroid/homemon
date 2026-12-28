@@ -4,7 +4,13 @@
     src: '{{ homemon_source }}/{{ item }}'
     dest: '{{ homemon_dir }}/'
     mode: preserve
-  loop: [compose.yaml, infra, scripts]
+  loop: [compose.yaml, scripts]
+- name: Copy only runtime configuration
+  ansible.builtin.copy:
+    src: '{{ homemon_source }}/infra/{{ item }}'
+    dest: '{{ homemon_dir }}/infra/'
+    mode: preserve
+  loop: [Caddyfile, grafana, prometheus]
 - name: Write secret configuration from Vault
   ansible.builtin.copy:
     dest: '{{ homemon_dir }}/.env'
@@ -25,7 +31,7 @@
   no_log: true
 - name: Write Prometheus authorization secret
   ansible.builtin.copy:
-    dest: '{{ homemon_dir }}/.secrets/admin-token'
-    content: '{{ vault_admin_token }}'
+    dest: '{{ homemon_dir }}/.secrets/metrics-token'
+    content: "{{ ('homemon-metrics-v1:' ~ vault_admin_token) | hash('sha256') }}"
     mode: '0644'
   no_log: true

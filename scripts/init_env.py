@@ -12,5 +12,5 @@ for placeholder in [
 ]:
     while placeholder in content:
         content = content.replace(placeholder, secrets.token_hex(32), 1)
-path.write_text(content)
 os.chmod(path, 0o600)
+path.write_text(content)

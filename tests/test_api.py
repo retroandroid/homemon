@@ -143,3 +143,41 @@ def test_stale_device_can_configure_threshold(client, admin):
         == 200
     )
     assert client.get("/v1/devices", headers=admin).json()[0]["alerts"] == []
+
+
+def test_metrics_scope_and_validation_privacy(client, admin):
+    from homemon.api.app import digest, settings
+
+    scoped = {
+        "Authorization": "Bearer "
+        + digest("homemon-metrics-v1:" + settings.admin_token)
+    }
+    assert client.get("/metrics", headers=scoped).status_code == 200
+    assert client.get("/metrics", headers=admin).status_code == 401
+    assert client.get("/v1/devices", headers=scoped).status_code == 401
+    result = client.post("/v1/devices", headers=admin, json={"name": "private"})
+    assert result.headers["cache-control"] == "no-store"
+    invalid = client.post(
+        "/v1/devices", headers=admin, json={"name": "private", "extra": "secret-marker"}
+    )
+    assert invalid.status_code == 422 and "secret-marker" not in invalid.text
+    assert client.post("/v1/devices/unknown/samples", json=payload()).status_code == 401
+
+
+def test_reporting_budget(client, admin):
+    from homemon.api.app import allow_sample
+
+    device = enroll(client, admin)
+    key = device["id"]
+    import time
+
+    now = time.monotonic()
+    assert all(allow_sample(key, now) for _ in range(120))
+    assert allow_sample("other", now)
+    response = client.post(
+        f"/v1/devices/{key}/samples",
+        json=payload(),
+        headers={"Authorization": "Bearer " + device["token"]},
+    )
+    assert response.status_code == 429
+    assert allow_sample(key, now + 1)

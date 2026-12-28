@@ -27,7 +27,7 @@ Settings are environment variables. `.env` is read by Compose, not automatically
 
 ## API
 
-OpenAPI is available at `/docs` on your own server. All v1 endpoints except ingestion require `Authorization: Bearer ADMIN_TOKEN`. Ingestion requires the credential for that path's enrolled device. TLS terminates at Caddy; direct loopback HTTP is local-development/operator only.
+OpenAPI is available at `/docs` on your own server. The metrics endpoint requires a dedicated metrics bearer token. All v1 endpoints except ingestion require `Authorization: Bearer ADMIN_TOKEN`. Ingestion requires the credential for that path's enrolled device. TLS terminates at Caddy; direct loopback HTTP is local-development/operator only.
 
 | Method and route | Behavior |
 |---|---|

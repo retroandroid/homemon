@@ -61,7 +61,7 @@ services:
     command: ['--config.file=/etc/prometheus/prometheus.yml', '--storage.tsdb.retention.time=15d']
     volumes:
       - ./infra/prometheus:/etc/prometheus:ro
-      - ./.secrets/admin-token:/run/secrets/admin-token:ro
+      - ./.secrets/metrics-token:/run/secrets/metrics-token:ro
       - prometheus:/prometheus
     ports: ['127.0.0.1:${PROMETHEUS_PORT:-9090}:9090']
     mem_limit: 384m

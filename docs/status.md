@@ -67,7 +67,7 @@ Executed: YAML lint, Ansible syntax and lint, shell syntax, Compose configuratio
 
 Not executed/blocked: Docker daemon is unavailable (socket inaccessible in sandbox; absent outside it), so container build/start, Compose backup/restore, Caddy certificate bootstrap, Prometheus/Grafana rule runtime and deployment/rollback execution have not run. GitHub workflows have not run remotely; GHCR/SBOM/attestation publishing and release promotion have not occurred. No server inventory, deployment credentials, GHCR permissions or protected production approval policy have been configured here. No Ansible provisioning/deployment has been attempted. These are required before production use.
 
-Remaining product scope: Windows/NVIDIA/router/smart-plug adapters, per-mount storage utilization, alert notifications/event history, multi-user RBAC and server-side per-device rate limits. These are documented limitations, not claimed implementations. No full-stack resource measurements are available; limits and sizing guidance are estimates. Grafana covers platform health; device telemetry history is in the terminal dashboard. Prometheus rules need your existing notification receiver to deliver messages.
+Remaining product scope: Windows/NVIDIA/router/smart-plug adapters, per-mount storage utilization, alert notifications/event history, multi-user RBAC and distributed reporting limits. These are documented limitations, not claimed implementations. No full-stack resource measurements are available; limits and sizing guidance are estimates. Grafana covers platform health; device telemetry history is in the terminal dashboard. Prometheus rules need your existing notification receiver to deliver messages.
 
 ## Initial local results
 
@@ -85,3 +85,8 @@ Remaining product scope: Windows/NVIDIA/router/smart-plug adapters, per-mount st
 ## Subsequent CachyOS Docker validation
 
 The later local run supersedes the Docker blocker above. Docker Engine 29.10.2 built the Compose application and started PostgreSQL, the API, Caddy, Prometheus, node exporter and Grafana. Alembic exited successfully. Verified HTTPS readiness with the local CA, both scrape targets, nine rules via promtool, the provisioned Grafana dashboard API and the backup timestamp metric. The installed Linux agent sent three real samples and the live headless Textual test checked inventory and CPU history. A Compose dump restored into a disposable database showed one device and three samples. Authenticated inventory and latest history agreed. A separate native PostgreSQL drill rejected a corrupted copy and checked cleanup. Remote delivery and application rollback remain untested.
+
+
+## Local security review
+
+18 tests passed with PostgreSQL, followed by the Linux HTTP and live Textual smoke test. The migration round trip now requires CREATEDB and uses a random child database. Unit test maintenance uses temporary SQLite databases. Local checks covered actionlint, Ruff, mypy, Ansible, Compose, shell syntax, pip-audit, Gitleaks, Python packaging, Docker build, telemetry and restore. The metrics credential was denied inventory access on the running server. Both Prometheus targets were up. The local branch is master. Delivery triggers only on main and release tags. Remote Actions and protected environment configuration remain unverified.

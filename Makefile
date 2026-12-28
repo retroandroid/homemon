@@ -17,6 +17,7 @@ typecheck:
 test:
 	$(UV) run --locked pytest -q -m 'not integration'
 integration-test:
+	@test -n "$$HOMEMON_INTEGRATION_DATABASE_URL" || { echo "Missing integration database URL"; exit 1; }
 	$(UV) run --locked pytest -q -m integration
 build:
 	$(UV) build --no-sources

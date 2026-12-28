@@ -46,7 +46,7 @@ sudo HOMEMON_DIR=/opt/homemon bash scripts/rollback.sh
 
 The script holds the deployment lock and starts `previous-image` by immutable digest, preserving the database. It updates the active image setting and records the failed image. Automatic deployment rollback only covers a failed container health wait; investigate functional failures with the smoke test and perform this manual rollback. On a first deployment there is no prior image; repair or redeploy explicitly.
 
-Migrations must use expand/contract: add nullable/defaulted columns and new tables, deploy compatible readers/writers, and remove old structures in a later release after the rollback window. CI checks schema drift and a disposable down/up cycle; this does not prove cross-version application compatibility. A destructive migration requires a maintenance window, verified backup, pinned old image, compatibility tests and an explicit restore/cutover plan. Never run `alembic downgrade` automatically during rollback. Restoring a backup loses subsequent data and needs operator approval on the real server.
+Migrations must use expand/contract: add nullable/defaulted columns and new tables, deploy compatible readers/writers, and remove old structures in a later release after the rollback window. CI checks schema drift and a temporary database down/up cycle; this does not prove cross-version application compatibility. A destructive migration requires a maintenance window, verified backup, pinned old image, compatibility tests and an explicit restore/cutover plan. Never run `alembic downgrade` automatically during rollback. Restoring a backup loses subsequent data and needs operator approval on the real server.
 
 ## Incident triage and troubleshooting
 
@@ -61,7 +61,7 @@ Migrations must use expand/contract: add nullable/defaulted columns and new tabl
 | CPU/RAM history empty | Enroll/start agent, inspect last contact and capture timestamps; demo is isolated |
 | First/reset interface rate absent | Expected until a valid second delta; never treat counter reset as traffic |
 | Backup alert | Timer logs, permissions, disk space, Docker daemon and pg_dump; rerun and verify restore |
-| Prometheus cannot scrape | Match `.secrets/admin-token` to server credential, inspect metrics auth; restart after rotation |
+| Prometheus cannot scrape | Run `uv run --env-file .env python scripts/metrics_secret.py`, inspect metrics auth; restart after rotation |
 | Docker permission denied | Configure Docker access deliberately; Docker group is root-equivalent. This is not an agent requirement |
 | Container OOM | Inspect resource limits and sample size/history load; measure before raising limits |
 | Database growth | Retention job/database errors, vacuum and indexes; deletion frees space for reuse but may not shrink files |
