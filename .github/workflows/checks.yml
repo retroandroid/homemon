@@ -1,0 +1,82 @@
+name: Required checks
+on:
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.7-alpine
+        env:
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_USER: homemon
+          POSTGRES_DB: homemon
+        ports: ['5432:5432']
+        options: --health-cmd 'pg_isready -U homemon' --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      HOMEMON_INTEGRATION_DATABASE_URL: postgresql+psycopg://homemon:ci_only_password@localhost:5432/homemon
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: 0.9.18
+          enable-cache: true
+      - run: uv python install 3.12 && uv sync --locked --python 3.12
+      - run: make lint typecheck test integration-test infra-check
+      - name: Audit locked installed dependencies
+        run: uv run --locked pip-audit --local --skip-editable
+      - name: Build versioned agent and dashboard packages
+        run: uv build --no-sources
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: python-packages
+          path: dist/*
+  secrets:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan history for secrets with a checksum-pinned tool
+        run: bash scripts/secret-scan.sh
+  container:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          load: true
+          tags: homemon:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Container and PostgreSQL health smoke
+        run: |
+          cp .env.example .env
+          export HOMEMON_IMAGE=homemon:ci
+          docker compose up -d --no-build --wait
+          curl --fail --retry 10 --retry-delay 2 http://127.0.0.1:8000/health/ready
+          docker compose exec -T api python -c 'from homemon.api.config import settings; import httpx; r=httpx.get("http://127.0.0.1:8000/v1/devices",headers={"Authorization":"Bearer "+settings.admin_token}); r.raise_for_status()'
+          docker save homemon:ci | gzip > image.tar.gz
+      - name: Failure diagnostics
+        if: failure()
+        run: docker compose ps && docker compose logs --tail 80
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tested-image
+          path: image.tar.gz
+          retention-days: 7
+      - if: always()
+        run: docker compose down -v

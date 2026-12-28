@@ -57,6 +57,7 @@ The wheel is architecture-independent Python; psycopg/pydantic dependencies need
 ```sh
 sudo install -d -m 0755 /var/lib/node_exporter/textfile_collector
 # .secrets is ignored; for local use create it and copy the admin token without printing it:
+set -a; . ./.env; set +a
 uv run python scripts/metrics_secret.py
 docker compose --profile observability up -d
 ```

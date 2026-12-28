@@ -12,7 +12,7 @@ groups:
         labels: {severity: warning}
         annotations: {summary: 'Telemetry rejected; inspect credentials and clock'}
       - alert: IngestionStopped
-        expr: sum(rate(homemon_samples_total{result="accepted"}[10m])) == 0
+        expr: sum(rate(homemon_samples_total{result="accepted"}[10m])) == 0 or absent(homemon_samples_total{result="accepted"})
         for: 10m
         labels: {severity: warning}
         annotations: {summary: 'No accepted telemetry'}

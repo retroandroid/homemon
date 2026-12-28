@@ -1,0 +1,79 @@
+name: Main delivery
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: main-delivery
+  cancel-in-progress: false
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    secrets: inherit
+  publish:
+    needs: checks
+    if: vars.ENABLE_GHCR == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tested-image
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        name: Publish the tested image without rebuilding
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          gzip -dc image.tar.gz | docker load
+          docker tag homemon:ci "$image:$GITHUB_SHA"
+          docker push "$image:$GITHUB_SHA"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$image:$GITHUB_SHA")
+          echo "image=$digest" >> "$GITHUB_OUTPUT"
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest##*@}" >> "$GITHUB_OUTPUT"
+      - name: Generate SBOM from the tested image
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
+        with:
+          image: homemon:ci
+          format: spdx-json
+          artifact-name: homemon-sbom
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+  staging:
+    needs: publish
+    if: vars.ENABLE_STAGING == 'true'
+    environment: staging
+    runs-on: [self-hosted, homemon-deploy]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Deploy through the configured trusted runner
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
+        run: |
+          set -euo pipefail
+          test -f /etc/homemon/staging-inventory.yml
+          cd infra/ansible
+          ansible-playbook -i /etc/homemon/staging-inventory.yml site.yml -e @environments/staging.yml -e @/etc/homemon/staging-vault.yml --vault-password-file /etc/homemon/vault-password -e "homemon_image=$IMAGE"
+      - name: Post-deployment API and telemetry roundtrip
+        env:
+          HOMEMON_URL: ${{ vars.STAGING_URL }}
+          HOMEMON_ADMIN_TOKEN: ${{ secrets.STAGING_ADMIN_TOKEN }}
+        run: /opt/homemon-ci/bin/python scripts/remote_smoke.py

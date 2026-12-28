@@ -1,0 +1,83 @@
+name: Release and promote
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    secrets: inherit
+  release:
+    needs: checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+      attestations: read
+    outputs:
+      image: ${{ steps.promote.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: python-packages
+          path: dist
+      - name: Verify package version equals release tag
+        run: |
+          python - <<'PY'
+          import os, tomllib
+          version = tomllib.load(open('pyproject.toml', 'rb'))['project']['version']
+          assert os.environ['GITHUB_REF_NAME'] == 'v' + version, 'Update package version before tagging'
+          PY
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: promote
+        name: Promote the main-tested commit digest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          # This tag must already have completed the main pipeline.
+          docker pull "$image:$GITHUB_SHA"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$image:$GITHUB_SHA")
+          gh attestation verify "oci://$digest" --repo "$GITHUB_REPOSITORY"
+          docker tag "$digest" "$image:$GITHUB_REF_NAME"
+          docker push "$image:$GITHUB_REF_NAME"
+          echo "image=$digest" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$digest" > dist/image-digest.txt
+      - name: Publish packages, digest, checksums and generated notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha256sum dist/* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" dist/* SHA256SUMS --generate-notes --verify-tag
+  production:
+    needs: release
+    if: vars.ENABLE_PRODUCTION == 'true'
+    environment: production
+    runs-on: [self-hosted, homemon-deploy]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Deploy approved immutable digest
+        env:
+          IMAGE: ${{ needs.release.outputs.image }}
+        run: |
+          cd infra/ansible
+          ansible-playbook -i /etc/homemon/production-inventory.yml site.yml -e @environments/production.yml -e @/etc/homemon/production-vault.yml --vault-password-file /etc/homemon/vault-password -e "homemon_image=$IMAGE"
+      - name: Post-deployment API and telemetry roundtrip
+        env:
+          HOMEMON_URL: ${{ vars.PRODUCTION_URL }}
+          HOMEMON_ADMIN_TOKEN: ${{ secrets.PRODUCTION_ADMIN_TOKEN }}
+        run: /opt/homemon-ci/bin/python scripts/remote_smoke.py
