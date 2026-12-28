@@ -25,6 +25,7 @@ class Device(Base):
     name: Mapped[str] = mapped_column(String(120))
     token_hash: Mapped[str] = mapped_column(String(64))
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    report_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_contact: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     alert_rule: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 

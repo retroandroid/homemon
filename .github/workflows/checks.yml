@@ -31,7 +31,9 @@ jobs:
           version: 0.9.18
           enable-cache: true
       - run: uv python install 3.12 && uv sync --locked --python 3.12
-      - run: make lint typecheck test integration-test infra-check
+      - run: make lint typecheck test infra-check
+      - name: PostgreSQL migrations, ingestion and shared rate limits across API processes
+        run: make integration-test
       - name: Exercise Linux collection through PostgreSQL and the live dashboard
         run: make vertical-smoke
       - name: Audit locked installed dependencies

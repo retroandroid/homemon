@@ -73,3 +73,16 @@ def test_shutdown_stops_between_requests_and_preserves_remaining_queue(
     assert buffer.depth() == 2
     assert client.post.call_count == 1
     buffer.close()
+
+
+def test_rate_limited_sample_remains_queued(monkeypatch, tmp_path):
+    stop = Stop()
+    client = Mock()
+    client.post.return_value = httpx.Response(429, headers={"Retry-After": "60"})
+    prepare(monkeypatch, client, stop)
+    path = tmp_path / "queue.db"
+    runner.run("http://127.0.0.1:8000", "fixture", "fixture-token", path, 1, 3)
+    buffer = runner.Buffer(path, 3)
+    assert client.post.call_count == 1
+    assert buffer.depth() == 3
+    buffer.close()

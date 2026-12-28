@@ -2,13 +2,12 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import secrets
 import time
-from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from threading import Lock
 from typing import Annotated, Any
 from uuid import uuid4
 
@@ -22,7 +21,7 @@ from prometheus_client import (
     generate_latest,
 )
 from sqlalchemy import delete, select, text
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 
 from homemon.api.config import settings
@@ -51,20 +50,16 @@ BUILD.labels(settings.version, settings.deployment).set(1)
 log = logging.getLogger("homemon")
 
 
-_limits: OrderedDict[str, tuple[float, float]] = OrderedDict()
-_limits_lock = Lock()
-
-
-def allow_sample(device_id: str, now: float) -> bool:
-    # One API worker per home server. Allow a full FIFO batch after downtime.
-    with _limits_lock:
-        credits, last = _limits.pop(device_id, (120.0, now))
-        credits = min(120.0, credits + max(0, now - last) * 2)
-        allowed = credits >= 1
-        _limits[device_id] = (credits - int(allowed), now)
-        if len(_limits) > 4096:
-            _limits.popitem(last=False)
-        return allowed
+def reserve_report(device: Device, now: datetime) -> int:
+    """Call under the device row lock. Return seconds to wait or zero on admission."""
+    interval = timedelta(milliseconds=settings.report_interval_ms)
+    # Each admission adds one interval of debt. Idle time pays it down.
+    end = max(now, utc(device.report_until)) if device.report_until else now
+    excess = end + interval - now - interval * settings.report_burst
+    if excess > timedelta(0):
+        return math.ceil(excess.total_seconds())
+    device.report_until = end + interval
+    return 0
 
 
 def db() -> Iterator[DBSession]:
@@ -298,15 +293,22 @@ def ingest(
     ):
         INGEST.labels("unauthorized").inc()
         raise HTTPException(401, "Invalid device credential")
-    if not allow_sample(device_id, time.monotonic()):
+    request.state.device_id = device_id
+    # PostgreSQL transaction timestamps can precede the row-lock wait.
+    now = (
+        session.execute(text("SELECT clock_timestamp()")).scalar_one()
+        if session.get_bind().dialect.name == "postgresql"
+        else datetime.now(UTC)
+    )
+    wait = reserve_report(device, now)
+    if wait:
         INGEST.labels("rate_rejected").inc()
         raise HTTPException(
-            429, "Reporting too frequently", headers={"Retry-After": "1"}
+            429, "Reporting too frequently", headers={"Retry-After": str(wait)}
         )
-    request.state.device_id = device_id
-    now = datetime.now(UTC)
     age = (now - sample.captured_at).total_seconds()
     if age < -60 or age > settings.retention_days * 86400:
+        session.commit()
         INGEST.labels("timestamp_rejected").inc()
         raise HTTPException(422, "Timestamp outside permitted retention/future window")
     record = Telemetry(
@@ -316,31 +318,19 @@ def ingest(
         received_at=now,
         payload=sample.model_dump(mode="json"),
     )
-    session.add(record)
-    device.last_contact = now
-    try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        device = get_device(device_id, session)
-        if device.revoked or not hmac.compare_digest(
-            device.token_hash, digest(authorization[7:])
-        ):
-            raise HTTPException(401, "Invalid device credential") from None
-        existing = session.scalar(
-            select(Telemetry).where(
-                Telemetry.device_id == device_id,
-                Telemetry.sample_id == str(sample.sample_id),
-            )
+    existing = session.scalar(
+        select(Telemetry).where(
+            Telemetry.device_id == device_id, Telemetry.sample_id == record.sample_id
         )
-        if existing is None:
-            raise
-        if existing.payload != sample.model_dump(mode="json"):
-            raise HTTPException(
-                409, "Sample ID reused with different content"
-            ) from None
-        device.last_contact = now
+    )
+    if existing is not None and existing.payload != record.payload:
         session.commit()
+        raise HTTPException(409, "Sample ID reused with different content")
+    device.last_contact = now
+    if existing is None:
+        session.add(record)
+    session.commit()
+    if existing is not None:
         INGEST.labels("duplicate").inc()
         return {"status": "duplicate"}
     INGEST.labels("accepted").inc()

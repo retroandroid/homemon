@@ -22,6 +22,10 @@ from fastapi.testclient import TestClient
 
 url = make_url(os.environ["HOMEMON_DATABASE_URL"]).set(database=sys.argv[1])
 os.environ["HOMEMON_DATABASE_URL"] = url.render_as_string(hide_password=False)
+# Upgrade only the disposable restore to the current API schema.
+from alembic import command
+from alembic.config import Config
+command.upgrade(Config("alembic.ini"), "head")
 from homemon.api.app import app
 from homemon.api.config import settings
 

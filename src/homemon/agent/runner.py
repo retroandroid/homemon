@@ -117,6 +117,25 @@ def run(
                                 )
                                 buffer.ack(seq)
                                 continue
+                            if response.status_code == 429:
+                                try:
+                                    wait = int(response.headers.get("Retry-After", "1"))
+                                except ValueError:
+                                    wait = 1
+                                retry_at = (
+                                    time.monotonic()
+                                    + max(1, min(wait, 600))
+                                    + random.uniform(0, 0.25)
+                                )
+                                log.warning(
+                                    json.dumps(
+                                        {
+                                            "event": "rate_limited",
+                                            "device_id": device_id,
+                                        }
+                                    )
+                                )
+                                break
                             response.raise_for_status()
                             buffer.ack(seq)
                             failures = 0

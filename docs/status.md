@@ -67,7 +67,7 @@ Executed: YAML lint, Ansible syntax and lint, shell syntax, Compose configuratio
 
 Not executed/blocked: Docker daemon is unavailable (socket inaccessible in sandbox; absent outside it), so container build/start, Compose backup/restore, Caddy certificate bootstrap, Prometheus/Grafana rule runtime and deployment/rollback execution have not run. GitHub workflows have not run remotely; GHCR/SBOM/attestation publishing and release promotion have not occurred. No server inventory, deployment credentials, GHCR permissions or protected production approval policy have been configured here. No Ansible provisioning/deployment has been attempted. These are required before production use.
 
-Remaining product scope: Windows/NVIDIA/router/smart-plug adapters, per-mount storage utilization, alert notifications/event history, multi-user RBAC and distributed reporting limits. These are documented limitations, not claimed implementations. No full-stack resource measurements are available; limits and sizing guidance are estimates. Grafana covers platform health; device telemetry history is in the terminal dashboard. Prometheus rules need your existing notification receiver to deliver messages.
+Remaining product scope: Windows/NVIDIA/router/smart-plug adapters, per-mount storage utilization, alert notifications/event history, and multi-user RBAC. These are documented limitations, not claimed implementations. No full-stack resource measurements are available; limits and sizing guidance are estimates. Grafana covers platform health; device telemetry history is in the terminal dashboard. Prometheus rules need your existing notification receiver to deliver messages.
 
 ## Initial local results
 

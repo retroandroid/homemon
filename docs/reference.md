@@ -10,6 +10,8 @@ Settings are environment variables. `.env` is read by Compose, not automatically
 | HOMEMON_DEPLOYMENT / HOMEMON_VERSION | development / 0.1.0; platform build metric |
 | HOMEMON_URL | Client URL, localhost:8000; remote URLs must use HTTPS |
 | HOMEMON_DEVICE_ID / HOMEMON_DEVICE_TOKEN | Agent-only enrolled identity |
+| HOMEMON_REPORT_BURST | Shared maximum credit per device, default 120 requests |
+| HOMEMON_REPORT_INTERVAL_MS | Milliseconds per credit, default 500. Use identical values across workers |
 | HOMEMON_INTERVAL | 10 seconds, minimum 1 |
 | HOMEMON_BUFFER_CAPACITY | 1440 samples; oldest-first eviction |
 | HOMEMON_STATE | agent-buffer.db; systemd uses /var/lib/homemon-agent/buffer.db |
@@ -53,3 +55,5 @@ uv run python -c 'import json; from homemon.shared.schema import Sample; print(j
 ```
 
 Sample fields: `schema_version=1`, UUID `sample_id`, timezone-aware `captured_at`, `boot_id`, nonnegative `uptime_s`, hardware `specs`, named `readings`, `interfaces`, and `agent_status`. A reading has finite value or null with an explanation, unit, exact source, measured/estimated kind and component/wall scope. Interface counters are nonnegative raw byte totals; rates are null until a valid delta exists. Wi-Fi PHY link speed is distinct from byte throughput. Agent queue gauges are platform health, not physical sensor data. Unsupported schema versions and invalid timestamps return 422; payloads over 1 MiB return 413. Authenticate through TLS; telemetry is not encrypted at rest by this application.
+
+Authenticated, schema-valid telemetry attempts consume one credit, including retries, conflicts and expired timestamps. When no credit remains, the server returns HTTP 429 with Retry-After in seconds. The agent keeps the sample queued and retries on a collection cycle after the delay. Inventory and dashboard refreshes use separate endpoints and consume no telemetry credit. Migration 0002 adds one nullable timestamp to each device. Upgrade the schema before rolling out the API.

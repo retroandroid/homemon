@@ -164,20 +164,14 @@ def test_metrics_scope_and_validation_privacy(client, admin):
     assert client.post("/v1/devices/unknown/samples", json=payload()).status_code == 401
 
 
-def test_reporting_budget(client, admin):
-    from homemon.api.app import allow_sample
+def test_reporting_budget():
+    from homemon.api.app import reserve_report
+    from homemon.api.db import Device
 
-    device = enroll(client, admin)
-    key = device["id"]
-    import time
-
-    now = time.monotonic()
-    assert all(allow_sample(key, now) for _ in range(120))
-    assert allow_sample("other", now)
-    response = client.post(
-        f"/v1/devices/{key}/samples",
-        json=payload(),
-        headers={"Authorization": "Bearer " + device["token"]},
-    )
-    assert response.status_code == 429
-    assert allow_sample(key, now + 1)
+    now = datetime.now(UTC)
+    device = Device()
+    assert all(reserve_report(device, now) == 0 for _ in range(120))
+    assert reserve_report(device, now) == 1
+    assert reserve_report(device, now + timedelta(milliseconds=499)) == 1
+    assert reserve_report(device, now + timedelta(milliseconds=500)) == 0
+    assert reserve_report(Device(), now) == 0
