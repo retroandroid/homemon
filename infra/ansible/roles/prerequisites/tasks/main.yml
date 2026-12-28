@@ -1,0 +1,11 @@
+---
+- name: Install Debian server prerequisites
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose-v2, python3, curl, util-linux]
+    state: present
+    update_cache: true
+- name: Start Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    state: started
+    enabled: true

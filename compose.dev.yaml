@@ -1,0 +1,4 @@
+# Explicit opt-in only; never include this override on the home server.
+services:
+  db:
+    ports: ['127.0.0.1:5432:5432']

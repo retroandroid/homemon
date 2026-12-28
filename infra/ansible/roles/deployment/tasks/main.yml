@@ -1,0 +1,21 @@
+---
+- name: Start database before first backup
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait db
+    chdir: '{{ homemon_dir }}'
+  changed_when: true
+- name: Deploy immutable application under lock
+  ansible.builtin.command:
+    argv: [/bin/bash, scripts/deploy.sh, '{{ homemon_image }}']
+    chdir: '{{ homemon_dir }}'
+  environment:
+    HOMEMON_DIR: '{{ homemon_dir }}'
+  changed_when: true
+- name: Verify readiness locally
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ homemon_api_port | default(8000) }}/health/ready"
+    status_code: 200
+  register: deployment_readiness
+  retries: 10
+  delay: 3
+  until: deployment_readiness.status == 200

@@ -1,0 +1,19 @@
+---
+- name: Create application and backup directories
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop:
+    - '{{ homemon_dir }}'
+    - '{{ homemon_dir }}/backups'
+    - '{{ homemon_dir }}/.secrets'
+- name: Create exporter textfile directory
+  ansible.builtin.file:
+    path: /var/lib/node_exporter/textfile_collector
+    state: directory
+    mode: '0755'
+    owner: root
+    group: root

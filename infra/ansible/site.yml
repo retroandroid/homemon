@@ -1,0 +1,25 @@
+---
+- name: Provision and deploy HomeMon
+  hosts: homemon
+  become: true
+  vars:
+    homemon_dir: /opt/homemon
+    homemon_environment: staging
+    homemon_source: '{{ playbook_dir }}/../..'
+  pre_tasks:
+    - name: Require immutable image and vault-provided secrets
+      ansible.builtin.assert:
+        that:
+          - homemon_image is defined
+          - homemon_image is match('^ghcr.io/.*@sha256:[a-f0-9]{64}$')
+          - vault_postgres_password is defined
+          - vault_admin_token is defined
+          - vault_grafana_password is defined
+        fail_msg: 'Provide image digest and encrypted Ansible Vault variables'
+      no_log: true
+  roles:
+    - prerequisites
+    - directories
+    - configuration
+    - service
+    - deployment

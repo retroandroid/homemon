@@ -1,0 +1,35 @@
+---
+- name: Install backup service with environment-specific directory
+  ansible.builtin.copy:
+    dest: '/etc/systemd/system/homemon-backup-{{ homemon_environment }}.service'
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=HomeMon {{ homemon_environment }} backup
+      After=docker.service
+      [Service]
+      Type=oneshot
+      WorkingDirectory={{ homemon_dir }}
+      Environment=HOMEMON_DIR={{ homemon_dir }}
+      Environment=HOMEMON_TEXTFILE_DIR=/var/lib/node_exporter/textfile_collector
+      ExecStart=/bin/bash {{ homemon_dir }}/scripts/backup.sh
+      UMask=0077
+- name: Install backup timer
+  ansible.builtin.copy:
+    dest: '/etc/systemd/system/homemon-backup-{{ homemon_environment }}.timer'
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=HomeMon {{ homemon_environment }} daily backup
+      [Timer]
+      OnCalendar=*-*-* 03:00:00
+      RandomizedDelaySec=15m
+      Persistent=true
+      [Install]
+      WantedBy=timers.target
+- name: Enable backup schedule
+  ansible.builtin.systemd_service:
+    name: 'homemon-backup-{{ homemon_environment }}.timer'
+    daemon_reload: true
+    enabled: true
+    state: started

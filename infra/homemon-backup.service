@@ -1,0 +1,10 @@
+[Unit]
+Description=HomeMon PostgreSQL backup
+Requires=docker.service
+After=docker.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/homemon
+Environment=HOMEMON_TEXTFILE_DIR=/var/lib/node_exporter/textfile_collector
+ExecStart=/opt/homemon/scripts/backup.sh
+UMask=0077

@@ -1,0 +1,31 @@
+---
+- name: Copy deployment definition
+  ansible.builtin.copy:
+    src: '{{ homemon_source }}/{{ item }}'
+    dest: '{{ homemon_dir }}/'
+    mode: preserve
+  loop: [compose.yaml, infra, scripts]
+- name: Write secret configuration from Vault
+  ansible.builtin.copy:
+    dest: '{{ homemon_dir }}/.env'
+    owner: root
+    group: root
+    mode: '0600'
+    content: |
+      POSTGRES_PASSWORD={{ vault_postgres_password }}
+      HOMEMON_ADMIN_TOKEN={{ vault_admin_token }}
+      GRAFANA_PASSWORD={{ vault_grafana_password }}
+      HOMEMON_IMAGE={{ homemon_image }}
+      HOMEMON_DEPLOYMENT={{ homemon_environment }}
+      HOMEMON_VERSION={{ homemon_image }}
+      HOMEMON_API_PORT={{ homemon_api_port | default(8000) }}
+      PROMETHEUS_PORT={{ 9091 if homemon_environment == "staging" else 9090 }}
+      GRAFANA_PORT={{ 3001 if homemon_environment == "staging" else 3000 }}
+      COMPOSE_PROJECT_NAME=homemon-{{ homemon_environment }}
+  no_log: true
+- name: Write Prometheus authorization secret
+  ansible.builtin.copy:
+    dest: '{{ homemon_dir }}/.secrets/admin-token'
+    content: '{{ vault_admin_token }}'
+    mode: '0644'
+  no_log: true

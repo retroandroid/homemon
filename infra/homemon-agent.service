@@ -1,0 +1,29 @@
+[Unit]
+Description=HomeMon read-only enrolled host agent
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+User=homemon-agent
+Group=homemon-agent
+EnvironmentFile=/etc/homemon/agent.env
+ExecStart=/opt/homemon/venv/bin/homemon agent
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=20
+StateDirectory=homemon-agent
+UMask=0077
+Environment=HOMEMON_STATE=/var/lib/homemon-agent/buffer.db
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+MemoryMax=192M
+CPUQuota=10%
+[Install]
+WantedBy=multi-user.target

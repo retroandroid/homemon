@@ -1,0 +1,47 @@
+groups:
+  - name: homemon-platform
+    rules:
+      - alert: HomeMonUnavailable
+        expr: up{job="homemon-platform"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: 'HomeMon API scrape failed'}
+      - alert: IngestionRejected
+        expr: sum(rate(homemon_samples_total{result=~".*rejected|unauthorized"}[5m])) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: 'Telemetry rejected; inspect credentials and clock'}
+      - alert: IngestionStopped
+        expr: sum(rate(homemon_samples_total{result="accepted"}[10m])) == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: 'No accepted telemetry'}
+      - alert: StaleDevices
+        expr: homemon_stale_devices > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: 'Enrolled devices are stale'}
+      - alert: DatabaseFailures
+        expr: increase(homemon_database_errors_total[5m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: 'Database requests or retention maintenance failed'}
+      - alert: StoragePressure
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.15
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: 'Home server storage under 15 percent free'}
+      - alert: BackupMissingOrFailed
+        expr: time() - homemon_backup_last_success_timestamp_seconds > 90000 or absent(homemon_backup_last_success_timestamp_seconds)
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: 'No successful backup in 25 hours (requires node exporter textfile collector)'}
+      - alert: AgentBufferPressure
+        expr: homemon_agent_buffer_ratio > 0.8
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: 'Last received agent queue over 80 percent; disconnected agents may be higher'}
+      - alert: MemoryPressure
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: 'Home server available memory under 10 percent'}

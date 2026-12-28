@@ -1,0 +1,113 @@
+name: homemon
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+services:
+  db:
+    image: postgres:17.7-alpine
+    environment:
+      POSTGRES_DB: homemon
+      POSTGRES_USER: homemon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U homemon -d homemon']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1
+    logging: *logging
+  migrate:
+    image: ${HOMEMON_IMAGE:-homemon:local}
+    build: .
+    command: [alembic, upgrade, head]
+    environment: &app-env
+      HOMEMON_DATABASE_URL: postgresql+psycopg://homemon:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/homemon
+      HOMEMON_ADMIN_TOKEN: ${HOMEMON_ADMIN_TOKEN:?Set HOMEMON_ADMIN_TOKEN}
+      HOMEMON_RETENTION_DAYS: ${HOMEMON_RETENTION_DAYS:-30}
+      HOMEMON_DEPLOYMENT: ${HOMEMON_DEPLOYMENT:-development}
+      HOMEMON_VERSION: ${HOMEMON_VERSION:-local}
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: *logging
+  api:
+    image: ${HOMEMON_IMAGE:-homemon:local}
+    build: .
+    environment: *app-env
+    ports: ['127.0.0.1:${HOMEMON_API_PORT:-8000}:8000']
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp:size=32m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 1
+    logging: *logging
+  prometheus:
+    image: prom/prometheus:v3.8.1
+    profiles: [observability]
+    command: ['--config.file=/etc/prometheus/prometheus.yml', '--storage.tsdb.retention.time=15d']
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+      - ./.secrets/admin-token:/run/secrets/admin-token:ro
+      - prometheus:/prometheus
+    ports: ['127.0.0.1:${PROMETHEUS_PORT:-9090}:9090']
+    mem_limit: 384m
+    restart: unless-stopped
+    logging: *logging
+  node:
+    image: prom/node-exporter:v1.10.2
+    profiles: [observability]
+    command: ['--path.rootfs=/host', '--collector.textfile.directory=/textfile']
+    volumes:
+      - /:/host:ro,rslave
+      - /var/lib/node_exporter/textfile_collector:/textfile:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *logging
+  grafana:
+    image: grafana/grafana:12.3.1
+    profiles: [observability]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboard.json:/var/lib/grafana/dashboards/homemon.json:ro
+    ports: ['127.0.0.1:${GRAFANA_PORT:-3000}:3000']
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+  ingress:
+    image: caddy:2.10.2-alpine
+    profiles: [tls]
+    environment:
+      HOMEMON_TLS_HOST: ${HOMEMON_TLS_HOST:-localhost}
+    ports: ['${HOMEMON_LAN_IP:-127.0.0.1}:8443:443']
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+volumes:
+  postgres:
+  prometheus:
+  grafana:
+  caddy:
