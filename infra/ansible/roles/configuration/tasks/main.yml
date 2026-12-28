@@ -10,7 +10,7 @@
     src: '{{ homemon_source }}/infra/{{ item }}'
     dest: '{{ homemon_dir }}/infra/'
     mode: preserve
-  loop: [Caddyfile, grafana, prometheus]
+  loop: [Caddyfile, haproxy.cfg, grafana, prometheus]
 - name: Write secret configuration from Vault
   ansible.builtin.copy:
     dest: '{{ homemon_dir }}/.env'

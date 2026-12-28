@@ -29,12 +29,12 @@ On the server, explicitly select a private address in `.env`:
 # Set BOTH in .env (replace with your server's private IP):
 # HOMEMON_LAN_IP=192.168.1.10
 # HOMEMON_TLS_HOST=192.168.1.10
-docker compose --profile tls up -d ingress
+docker compose --profile tls up -d ingress edge
 # Export the internal CA root for trusted transfer to enrolled clients:
 docker compose cp ingress:/data/caddy/pki/authorities/local/root.crt ./homemon-ca.pem
 ```
 
-Default ingress is loopback:8443; remote access requires the explicit private address above. Caddy presents a certificate for the configured HOMEMON_TLS_HOST through its [internal CA](https://caddyserver.com/docs/automatic-https#local-https). Verify the copied CA fingerprint locally and transfer it securely. On clients set `SSL_CERT_FILE=/etc/homemon/ca.pem` and `HOMEMON_URL=https://SERVER_PRIVATE_IP:8443`. Restrict ingress to enrolled devices/VPN peers with your existing firewall policy. A private DNS name and externally managed certificate can replace the Caddy internal-CA config; never silently expose a public listener.
+HAProxy accepts TCP connections on loopback:8443 and forwards admitted sessions to Caddy on the private Compose network; remote access requires the explicit private address above. Caddy presents a certificate for the configured HOMEMON_TLS_HOST through its [internal CA](https://caddyserver.com/docs/automatic-https#local-https). Verify the copied CA fingerprint locally and transfer it securely. On clients set `SSL_CERT_FILE=/etc/homemon/ca.pem` and `HOMEMON_URL=https://SERVER_PRIVATE_IP:8443`. Restrict ingress to enrolled devices/VPN peers with your existing firewall policy. A private DNS name and externally managed certificate can replace the Caddy internal-CA config; never silently expose a public listener.
 
 Use an operator SSH session for enrollment; write its one-time response into `/etc/homemon/agent.env`. Install a built wheel with a pinned/verified artifact checksum:
 

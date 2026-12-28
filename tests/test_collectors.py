@@ -47,16 +47,20 @@ def test_counter_reset_does_not_make_negative_rates(tmp_path):
         "Counter",
         "bytes_sent bytes_recv packets_sent packets_recv errin errout dropin dropout",
     )
-    with patch(
-        "psutil.net_io_counters",
-        side_effect=[
-            {"eth0": counter(200, 100, 0, 0, 0, 0, 0, 0)},
-            {"eth0": counter(300, 200, 0, 0, 0, 0, 0, 0)},
-            {"eth0": counter(1, 1, 0, 0, 0, 0, 0, 0)},
-        ],
+    with (
+        patch("homemon.agent.collectors.time.monotonic", side_effect=[5, 7, 9]),
+        patch(
+            "psutil.net_io_counters",
+            side_effect=[
+                {"eth0": counter(200, 100, 0, 0, 0, 0, 0, 0)},
+                {"eth0": counter(500, 200, 0, 0, 0, 0, 0, 0)},
+                {"eth0": counter(1, 1, 0, 0, 0, 0, 0, 0)},
+            ],
+        ),
     ):
         assert collector.collect().interfaces[0].rx_bytes_s is None
-        assert collector.collect().interfaces[0].rx_bytes_s >= 0
+        rates = collector.collect().interfaces[0]
+        assert rates.rx_bytes_s == 50 and rates.tx_bytes_s == 150
         assert collector.collect().interfaces[0].rx_bytes_s is None
 
 

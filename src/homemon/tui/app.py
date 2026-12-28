@@ -116,6 +116,7 @@ class Dashboard(App[None]):
     def render_rows(self) -> None:
         table = self.query_one(DataTable)
         table.clear()
+        visible: list[str] = []
         query = self.query_one(Input).value.lower()
         for device in self.devices:
             if query not in device["name"].lower():
@@ -126,6 +127,7 @@ class Dashboard(App[None]):
                 .get("cpu.utilization", {})
                 .get("value")
             )
+            visible.append(device["id"])
             table.add_row(
                 device["name"],
                 "REVOKED"
@@ -138,12 +140,24 @@ class Dashboard(App[None]):
                 key=device["id"],
             )
 
+        if not visible:
+            self.selected = None
+            self.query_one("#info", Static).update("No matching devices")
+            self.query_one(Sparkline).data = []
+        elif self.selected in visible:
+            table.move_cursor(row=visible.index(self.selected))
+
     def on_input_changed(self, event: Input.Changed) -> None:
         self.render_rows()
 
     async def on_data_table_row_highlighted(
         self, event: DataTable.RowHighlighted
     ) -> None:
+        if (
+            event.cursor_row != event.data_table.cursor_row
+            or not event.data_table.row_count
+        ):
+            return
         self.selected = str(event.row_key.value)
         await self.show_detail(self.selected)
 

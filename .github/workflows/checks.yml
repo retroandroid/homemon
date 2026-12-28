@@ -31,7 +31,9 @@ jobs:
           version: 0.9.18
           enable-cache: true
       - run: uv python install 3.12 && uv sync --locked --python 3.12
-      - run: make lint typecheck test infra-check
+      - run: make lint typecheck infra-check
+      - name: API behavior, collector accuracy, queue recovery and dashboard interaction
+        run: make test
       - name: PostgreSQL migrations, ingestion and shared rate limits across API processes
         run: make integration-test
       - name: Exercise Linux collection through PostgreSQL and the live dashboard
@@ -40,6 +42,8 @@ jobs:
         run: uv run --locked pip-audit --local --skip-editable
       - name: Build versioned agent and dashboard packages
         run: uv build --no-sources
+      - name: Check package contents and run the installed wheel outside the checkout
+        run: uv run --locked python scripts/check_packages.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: python-packages
@@ -82,6 +86,8 @@ jobs:
           bash scripts/verify-restore.sh backups/*.dump
           bash scripts/rollback-drill.sh homemon:ci
           docker save homemon:ci | gzip > image.tar.gz
+      - name: Verify TCP admission limits, TLS and recovery on loopback
+        run: HOMEMON_IMAGE=homemon:ci bash scripts/edge-check.sh
       - name: Failure diagnostics
         if: failure()
         run: docker compose ps && docker compose logs --tail 80

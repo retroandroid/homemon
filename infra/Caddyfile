@@ -1,4 +1,25 @@
+{
+    auto_https disable_redirects
+    servers {
+        protocols h1 h2
+        max_header_size 16KB
+        timeouts {
+            read_header 5s
+            read_body 15s
+            write 30s
+            idle 20s
+        }
+    }
+}
 https://{$HOMEMON_TLS_HOST:localhost} {
     tls internal
-    reverse_proxy api:8000
+    request_body {
+        max_size 1MiB
+    }
+    reverse_proxy api:8000 {
+        transport http {
+            dial_timeout 3s
+            response_header_timeout 20s
+        }
+    }
 }
