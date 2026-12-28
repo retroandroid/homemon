@@ -1,0 +1,67 @@
+name: Approve production release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release tag (vX.Y.Z)
+        required: true
+        type: string
+      digest:
+        description: Confirm the full sha256 digest from image-digest.txt
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: homemon-production
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    outputs:
+      image: ${{ steps.check.outputs.image }}
+    steps:
+      - id: check
+        name: Verify operator, release and provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
+          OPERATOR: ${{ github.actor_id }}
+          RETRY_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == retroandroid/homemon && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$OPERATOR" == 87035436 && "$RETRY_ACTOR" == retroandroid && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p image-digest.txt
+          image="ghcr.io/${GITHUB_REPOSITORY,,}@$DIGEST"
+          [[ "$(cat image-digest.txt)" == "$image" ]]
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+  production:
+    needs: verify
+    if: vars.ENABLE_PRODUCTION == 'true'
+    environment: production
+    runs-on: [self-hosted, homemon-deploy]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Deploy approved immutable digest
+        env:
+          IMAGE: ${{ needs.verify.outputs.image }}
+        run: |
+          cd infra/ansible
+          ansible-playbook -i /etc/homemon/production-inventory.yml site.yml -e @environments/production.yml -e @/etc/homemon/production-vault.yml --vault-password-file /etc/homemon/vault-password -e "homemon_image=$IMAGE"
+      - name: Post-deployment API and telemetry roundtrip
+        env:
+          HOMEMON_URL: ${{ vars.PRODUCTION_URL }}
+          HOMEMON_ADMIN_TOKEN: ${{ secrets.PRODUCTION_ADMIN_TOKEN }}
+        run: /opt/homemon-ci/bin/python scripts/remote_smoke.py

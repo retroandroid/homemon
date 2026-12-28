@@ -19,7 +19,7 @@ jobs:
           POSTGRES_USER: homemon
           POSTGRES_DB: homemon
         ports: ['5432:5432']
-        options: --health-cmd 'pg_isready -U homemon' --health-interval 5s --health-timeout 3s --health-retries 20
+        options: --health-cmd "pg_isready -U homemon" --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       HOMEMON_INTEGRATION_DATABASE_URL: postgresql+psycopg://homemon:ci_only_password@localhost:5432/homemon
     steps:
@@ -78,6 +78,7 @@ jobs:
           docker compose exec -T -e HOMEMON_URL=http://127.0.0.1:8000 api python - < scripts/remote_smoke.py
           HOMEMON_DIR="$PWD" bash scripts/backup.sh
           bash scripts/verify-restore.sh backups/*.dump
+          bash scripts/rollback-drill.sh homemon:ci
           docker save homemon:ci | gzip > image.tar.gz
       - name: Failure diagnostics
         if: failure()

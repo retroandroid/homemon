@@ -60,23 +60,3 @@ jobs:
         run: |
           sha256sum dist/* > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" dist/* SHA256SUMS --generate-notes --verify-tag
-  production:
-    needs: release
-    if: vars.ENABLE_PRODUCTION == 'true'
-    environment: production
-    runs-on: [self-hosted, homemon-deploy]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Deploy approved immutable digest
-        env:
-          IMAGE: ${{ needs.release.outputs.image }}
-        run: |
-          cd infra/ansible
-          ansible-playbook -i /etc/homemon/production-inventory.yml site.yml -e @environments/production.yml -e @/etc/homemon/production-vault.yml --vault-password-file /etc/homemon/vault-password -e "homemon_image=$IMAGE"
-      - name: Post-deployment API and telemetry roundtrip
-        env:
-          HOMEMON_URL: ${{ vars.PRODUCTION_URL }}
-          HOMEMON_ADMIN_TOKEN: ${{ secrets.PRODUCTION_ADMIN_TOKEN }}
-        run: /opt/homemon-ci/bin/python scripts/remote_smoke.py
