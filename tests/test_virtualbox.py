@@ -19,6 +19,8 @@ def test_vm_resources_are_attributed_and_deltas_reset(monkeypatch):
             return f'name="Guest {uid}"\nVMState="{state}"\ncpus=2\nmemory=2048\n"SATA-ImageUUID-0-0"="{DISK}"'
         if command == "showmediuminfo":
             return "Capacity: 8192 MBytes\nSize on disk: 1200 MBytes"
+        if command == "debugvm":
+            raise subprocess.CalledProcessError(1, "VBoxManage")
         return "Guest with spaces Net/Rate/Rx 400 B/s"
 
     host_processes = {}
@@ -59,6 +61,7 @@ def test_vm_resources_are_attributed_and_deltas_reset(monkeypatch):
     assert value(FIRST, "rx") == 400
     assert value(FIRST, "tx") is None
     running[SECOND] = False
+    host_processes.pop(SECOND)
     collector.collect(specs, readings)
     assert value(FIRST, "cpu") is None
     assert value(SECOND, "rss") is None
@@ -79,3 +82,14 @@ def test_vbox_timeout_keeps_host_sample_usable(monkeypatch):
     assert specs[f"vm.{FIRST}.state"] == "unavailable"
     assert readings[f"vm.{FIRST}.cpu"].value is None
     assert readings[f"vm.{FIRST}.cpu"].reason
+
+
+def test_public_device_counters_are_differenced_independently():
+    adapter = "/Public/NetAdapter/0/BytesReceived"
+    disk = "/Public/Storage/AHCI0/Port0/BytesRead"
+    assert virtualbox.public_rates(
+        {adapter: 100, disk: 200}, {adapter: 900, disk: 180}, 2
+    ) == {"rx": 400}
+    assert not virtualbox.public_rates(
+        {adapter: 100}, {adapter: 900, "/Public/NetAdapter/1/BytesReceived": 400}, 2
+    )

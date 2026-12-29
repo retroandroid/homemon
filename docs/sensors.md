@@ -44,3 +44,11 @@ unavailable.
 VirtualBox queries run under the host agent's account and require access to
 that account's VM inventory. The collector uses read-only VBoxManage queries
 and keeps its output compatible with existing telemetry storage.
+
+When the VirtualBox management service exposes public byte counters, the
+agent prefers virtual storage and adapter rates calculated from those
+counters. The first sample, counter resets, and changes in the devices
+contributing to a counter require a fresh pair of samples. If a verified
+VM process is active while the management service reports a stopped or
+unknown state, the dashboard labels the state as unconfirmed and shows
+the process counters it can access.

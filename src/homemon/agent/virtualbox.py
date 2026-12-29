@@ -14,6 +14,35 @@ from homemon.shared.schema import Reading
 Counters = tuple[float, float, float, int | None, int | None]
 
 
+PUBLIC_COUNTER = re.compile(
+    r"^(/Public/(?:Storage/\S+/(?:BytesRead|BytesWritten)|"
+    r"NetAdapter/\d+/(?:BytesReceived|BytesTransmitted)))\s+(\d+)\s+bytes\s*$",
+    re.MULTILINE,
+)
+COUNTER_KEYS = {
+    "BytesRead": "read",
+    "BytesWritten": "write",
+    "BytesReceived": "rx",
+    "BytesTransmitted": "tx",
+}
+
+
+def public_rates(
+    old: dict[str, int], new: dict[str, int], elapsed: float
+) -> dict[str, float]:
+    rates: dict[str, float] = {}
+    for suffix, key in COUNTER_KEYS.items():
+        before = {p: n for p, n in old.items() if p.endswith("/" + suffix)}
+        after = {p: n for p, n in new.items() if p.endswith("/" + suffix)}
+        if (
+            after
+            and before.keys() == after.keys()
+            and all(after[p] >= before[p] for p in after)
+        ):
+            rates[key] = sum(after[p] - before[p] for p in after) / elapsed
+    return rates
+
+
 def query(*args: str) -> str:
     return subprocess.run(
         ["VBoxManage", *args],
@@ -54,6 +83,7 @@ class VirtualBox:
                     "Ignoring invalid VM UUID in HOMEMON_VBOX_IDS"
                 )
         self.previous: dict[str, Counters] = {}
+        self.public_previous: dict[str, tuple[float, float, dict[str, int]]] = {}
 
     def collect(self, specs: dict[str, str], readings: dict[str, Reading]) -> None:
         if not self.ids:
@@ -128,12 +158,18 @@ class VirtualBox:
                 values["allocated"] = sum(d[1] for d in disks)
             previous = self.previous.pop(uid, None)
             proc = active.get(uid)
+            if proc is not None and state in {"poweroff", "unavailable", "saved"}:
+                specs[prefix + "state"] = (
+                    "process active · VirtualBox state unconfirmed"
+                )
+            prior_public = self.public_previous.pop(uid, None)
+            public_keys: set[str] = set()
             reason = (
                 "VM state is " + state
                 if state != "running"
                 else "VM process inaccessible to this account"
             )
-            if state == "running":
+            if state == "running" or proc is not None:
                 if proc:
                     try:
                         stamp = time.monotonic()
@@ -165,14 +201,42 @@ class VirtualBox:
                                     )
                     except (psutil.Error, OSError):
                         pass
-                try:
-                    rates = query("metrics", "query", uid, "Net/Rate/Rx,Net/Rate/Tx")
-                    for direction, number in re.findall(
-                        r"Net/Rate/(Rx|Tx)\s+([0-9]+(?:\.[0-9]+)?)\s+B/s\b", rates
-                    ):
-                        values[direction.lower()] = float(number)
-                except (OSError, subprocess.SubprocessError):
-                    pass
+                if state == "running" and proc is not None:
+                    try:
+                        stats = query(
+                            "debugvm", uid, "statistics", "--pattern", "/Public/*"
+                        )
+                        stamp = time.monotonic()
+                        start = proc.create_time()
+                        counters = {
+                            path: int(value)
+                            for path, value in PUBLIC_COUNTER.findall(stats)
+                        }
+                        self.public_previous[uid] = (stamp, start, counters)
+                        if (
+                            prior_public
+                            and prior_public[1] == start
+                            and stamp > prior_public[0]
+                        ):
+                            rates = public_rates(
+                                prior_public[2], counters, stamp - prior_public[0]
+                            )
+                            values.update(rates)
+                            public_keys.update(rates)
+                    except (OSError, subprocess.SubprocessError, psutil.Error):
+                        pass
+                if state == "running" and not {"rx", "tx"}.issubset(values):
+                    try:
+                        rates_text = query(
+                            "metrics", "query", uid, "Net/Rate/Rx,Net/Rate/Tx"
+                        )
+                        for direction, number in re.findall(
+                            r"Net/Rate/(Rx|Tx)\s+([0-9]+(?:\.[0-9]+)?)\s+B/s\b",
+                            rates_text,
+                        ):
+                            values.setdefault(direction.lower(), float(number))
+                    except (OSError, subprocess.SubprocessError):
+                        pass
             for key, unit in fields.items():
                 why = reason
                 source = "Linux process counters"
@@ -186,6 +250,15 @@ class VirtualBox:
                     source = "VBoxManage"
                     scope = "VM configuration and accessible attached disk images"
                     why = "VirtualBox configuration or disk image inaccessible"
+                if key in public_keys:
+                    source = "VBoxManage debugvm public byte counters"
+                    scope = (
+                        "VM virtual adapters"
+                        if key in ("rx", "tx")
+                        else "VM virtual storage"
+                    )
+                if proc is not None and state != "running" and key in ("rx", "tx"):
+                    why = "VirtualBox management service has not confirmed this VM is running"
                 if not info:
                     why = "VBoxManage unavailable, unknown UUID or access denied"
                 readings[prefix + key] = Reading(
