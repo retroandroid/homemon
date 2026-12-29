@@ -73,3 +73,9 @@ in the picker while VirtualBox live polling is paused. This mode reads the
 local registry for guest names and reports live readings as unavailable
 without invoking VBoxManage. Names come from configuration filenames in this
 mode. Existing history remains available within the API history window.
+
+Use `HOMEMON_VBOX_LIVE_IDS` to limit live polling to a subset of the allowed
+VM UUIDs. Other guests remain visible with a paused state. VirtualBox 7.2
+returns its public disk and adapter counters in XML. HomeMon queries those
+counters without resetting them. If VirtualBox returns an IPC abort, the
+agent pauses further management queries until it is restarted.

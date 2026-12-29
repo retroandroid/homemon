@@ -116,14 +116,18 @@ def test_public_statistics_are_used_for_network_and_disk(monkeypatch):
         assert command == "debugvm"
         assert args == ("statistics", "--pattern", "/Public/*")
         n = next(samples)
-        return "\n".join(
-            f"{path} {1000 + n * delta} bytes"
-            for path, delta in [
-                ("/Public/Storage/AHCI0/Port0/BytesRead", 400),
-                ("/Public/Storage/AHCI0/Port0/BytesWritten", 600),
-                ("/Public/NetAdapter/0/BytesReceived", 800),
-                ("/Public/NetAdapter/0/BytesTransmitted", 1000),
-            ]
+        return (
+            "<Statistics>"
+            + "\n".join(
+                f'<Counter name="{path}" unit="bytes" c="{1000 + n * delta}"/>'
+                for path, delta in [
+                    ("/Public/Storage/AHCI0/Port0/BytesRead", 400),
+                    ("/Public/Storage/AHCI0/Port0/BytesWritten", 600),
+                    ("/Public/NetAdapter/0/BytesReceived", 800),
+                    ("/Public/NetAdapter/0/BytesTransmitted", 1000),
+                ]
+            )
+            + "</Statistics>"
         )
 
     monkeypatch.setattr(virtualbox, "query", query)
@@ -158,3 +162,22 @@ def test_paused_inventory_never_contacts_virtualbox(monkeypatch, tmp_path):
     assert specs[prefix + "state"] == "Polling paused"
     assert readings[prefix + "cpu"].value is None
     query.assert_not_called()
+
+
+def test_aborted_management_query_is_not_retried(monkeypatch):
+    monkeypatch.setenv("HOMEMON_VBOX_IDS", f"{FIRST},{SECOND}")
+    monkeypatch.setenv("HOMEMON_VBOX_LIVE_IDS", FIRST)
+    monkeypatch.setattr(virtualbox, "processes", lambda ids: {})
+    query = Mock(
+        side_effect=subprocess.CalledProcessError(
+            1, "VBoxManage", stderr="VBoxManage: error: NS_ERROR_ABORT"
+        )
+    )
+    monkeypatch.setattr(virtualbox, "query", query)
+    collector = virtualbox.VirtualBox()
+    specs, readings = {}, {}
+    collector.collect(specs, readings)
+    collector.collect(specs, readings)
+    assert query.call_args_list == [(("showvminfo", FIRST, "--machinereadable"), {})]
+    assert specs[f"vm.{FIRST}.state"] == "Polling paused"
+    assert specs[f"vm.{SECOND}.state"] == "Polling paused"

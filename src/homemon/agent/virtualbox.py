@@ -16,11 +16,8 @@ from homemon.shared.schema import Reading
 Counters = tuple[float, float, float, int | None, int | None]
 
 
-PUBLIC_COUNTER = re.compile(
-    r"^(/Public/(?:Storage/\S+/(?:BytesRead|BytesWritten)|"
-    r"NetAdapter/\d+/(?:BytesReceived|BytesTransmitted)))\s+(\d+)\s+bytes\s*$",
-    re.MULTILINE,
-)
+PUBLIC_PATH = r"/Public/(?:Storage/[^\s]+/(?:BytesRead|BytesWritten)|NetAdapter/\d+/(?:BytesReceived|BytesTransmitted))"
+PUBLIC_COUNTER = re.compile(rf"^({PUBLIC_PATH})\s+(\d+)\s+bytes[ \t]*$", re.MULTILINE)
 COUNTER_KEYS = {
     "BytesRead": "read",
     "BytesWritten": "write",
@@ -41,6 +38,25 @@ UNITS = {
     "rx": "B/s",
     "tx": "B/s",
 }
+
+
+def parse_public_counters(output: str) -> dict[str, int]:
+    if not output.lstrip().startswith("<"):
+        return {path: int(value) for path, value in PUBLIC_COUNTER.findall(output)}
+    try:
+        stats = ElementTree.fromstring(output)
+    except ElementTree.ParseError:
+        return {}
+    counters = {}
+    for entry in stats.iter("Counter"):
+        name, value = entry.get("name", ""), entry.get("c", "")
+        if (
+            entry.get("unit") == "bytes"
+            and re.fullmatch(PUBLIC_PATH, name)
+            and re.fullmatch(r"[0-9]{1,20}", value)
+        ):
+            counters[name] = int(value)
+    return counters
 
 
 def public_rates(
@@ -99,11 +115,18 @@ class VirtualBox:
                     "Ignoring invalid VM UUID in HOMEMON_VBOX_IDS"
                 )
         self.poll = os.getenv("HOMEMON_VBOX_POLL", "1") != "0"
+        live_ids = os.getenv("HOMEMON_VBOX_LIVE_IDS")
+        self.live_ids = (
+            self.ids
+            if live_ids is None
+            else self.ids & {item.strip().lower() for item in live_ids.split(",")}
+        )
+        self.management_aborted = False
         self.previous: dict[str, Counters] = {}
         self.public_previous: dict[str, tuple[float, float, dict[str, int]]] = {}
 
     def collect_paused(
-        self, specs: dict[str, str], readings: dict[str, Reading]
+        self, specs: dict[str, str], readings: dict[str, Reading], ids: set[str]
     ) -> None:
         """Publish names from the local registry without contacting VBoxSVC."""
         config = Path(
@@ -117,11 +140,11 @@ class VirtualBox:
             for machine in registry.findall(".//{*}MachineRegistry/{*}MachineEntry"):
                 uid = machine.get("uuid", "").strip("{}").lower()
                 source = machine.get("src", "")
-                if uid in self.ids and source:
+                if uid in ids and source:
                     names[uid] = Path(source).stem
         except (OSError, ElementTree.ParseError):
             pass
-        for uid in sorted(self.ids):
+        for uid in sorted(ids):
             prefix = f"vm.{uid}."
             specs[prefix + "name"] = names.get(uid, uid)
             specs[prefix + "state"] = "Polling paused"
@@ -133,22 +156,42 @@ class VirtualBox:
                     reason="VirtualBox live polling is paused",
                 )
 
+    def management_query(self, *args: str) -> str:
+        if self.management_aborted:
+            raise OSError("VirtualBox management queries are paused after an IPC abort")
+        try:
+            return query(*args)
+        except subprocess.CalledProcessError as exc:
+            stderr = exc.stderr or ""
+            if "NS_ERROR_ABORT" in stderr or "NS_ERROR_CONNECTION_REFUSED" in stderr:
+                self.management_aborted = True
+                logging.getLogger(__name__).warning(
+                    "Pausing VirtualBox management queries after an IPC abort"
+                )
+            raise
+
     def collect(self, specs: dict[str, str], readings: dict[str, Reading]) -> None:
         if not self.ids:
             return
-        if not self.poll:
-            self.collect_paused(specs, readings)
+        live = self.live_ids if self.poll and not self.management_aborted else set()
+        paused = self.ids - live
+        if paused:
+            self.collect_paused(specs, readings, paused)
+        if not live:
             return
         try:
-            active = processes(self.ids)
+            active = processes(live)
         except (psutil.Error, OSError):
             active = {}
-        for uid in sorted(self.ids):
+        for uid in sorted(live):
+            if self.management_aborted:
+                self.collect_paused(specs, readings, {uid})
+                continue
             prefix = f"vm.{uid}."
             try:
                 info = dict(
                     (k.strip('"'), v.strip('"'))
-                    for line in query(
+                    for line in self.management_query(
                         "showvminfo", uid, "--machinereadable"
                     ).splitlines()
                     if "=" in line
@@ -184,7 +227,7 @@ class VirtualBox:
             }
             for medium in sorted(media):
                 try:
-                    raw = query("showmediuminfo", "disk", medium)
+                    raw = self.management_query("showmediuminfo", "disk", medium)
                 except (OSError, subprocess.SubprocessError):
                     continue
                 size = re.search(r"Capacity:\s+(\d+) MBytes", raw)
@@ -241,15 +284,12 @@ class VirtualBox:
                         pass
                 if state == "running" and proc is not None:
                     try:
-                        stats = query(
+                        stats = self.management_query(
                             "debugvm", uid, "statistics", "--pattern", "/Public/*"
                         )
                         stamp = time.monotonic()
                         start = proc.create_time()
-                        counters = {
-                            path: int(value)
-                            for path, value in PUBLIC_COUNTER.findall(stats)
-                        }
+                        counters = parse_public_counters(stats)
                         self.public_previous[uid] = (stamp, start, counters)
                         if (
                             prior_public
