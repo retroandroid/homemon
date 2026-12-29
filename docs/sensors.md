@@ -79,3 +79,10 @@ VM UUIDs. Other guests remain visible with a paused state. VirtualBox 7.2
 returns its public disk and adapter counters in XML. HomeMon queries those
 counters without resetting them. If VirtualBox returns an IPC abort, the
 agent pauses further management queries until it is restarted.
+
+
+The Docker quick start includes a server reporter on Linux. It reads CPU,
+memory, network counters and accessible hardware sensors from the host.
+Its root filesystem reading describes the container filesystem and storage
+backing it. Use a host-installed agent for guest inventory, host filesystem
+views, or sensors that require additional host permissions.

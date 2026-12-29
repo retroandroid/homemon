@@ -8,7 +8,8 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --locked --no-dev
 FROM python:3.12.12-slim
-RUN groupadd -g 10001 homemon && useradd -u 10001 -g homemon -M homemon
+RUN groupadd -g 10001 homemon && useradd -u 10001 -g homemon -M homemon \
+    && install -d -o homemon -g homemon -m 0700 /var/lib/homemon
 WORKDIR /app
 COPY --from=builder /app /app
 COPY migrations ./migrations

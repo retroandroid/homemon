@@ -33,3 +33,48 @@ services:
   ingress:
     volumes:
       - ./infra/Caddyfile.quickstart:/etc/caddy/Caddyfile:ro
+  host-enroll:
+    image: ${HOMEMON_IMAGE:-homemon:local}
+    pull_policy: never
+    command: [python, -m, homemon.agent.local_host, enroll]
+    network_mode: service:api
+    environment:
+      HOMEMON_ADMIN_TOKEN: ${HOMEMON_ADMIN_TOKEN:?Set HOMEMON_ADMIN_TOKEN}
+      HOMEMON_HOST_NAME: ${HOMEMON_HOST_NAME:-Home server}
+    volumes:
+      - host-identity:/var/lib/homemon
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: [ALL]
+  host-agent:
+    image: ${HOMEMON_IMAGE:-homemon:local}
+    pull_policy: never
+    command: [python, -m, homemon.agent.local_host, report]
+    network_mode: host
+    environment:
+      HOMEMON_URL: http://127.0.0.1:${HOMEMON_API_PORT:-8000}
+      HOMEMON_HOST_NAME: ${HOMEMON_HOST_NAME:-Home server}
+    volumes:
+      - host-identity:/var/lib/homemon
+    depends_on:
+      host-enroll:
+        condition: service_completed_successfully
+        restart: true
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+volumes:
+  host-identity:

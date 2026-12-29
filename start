@@ -14,6 +14,7 @@ case "${1:-up}" in
       export HOMEMON_PAIR_URL="https://$address:${HOMEMON_TLS_PORT:-8443}/pair"
       compose+=(--profile tls)
     fi
+    export HOMEMON_HOST_NAME=${HOMEMON_HOST_NAME:-$(hostname)}
     docker compose version >/dev/null
     docker info >/dev/null
     if [[ ! -e .env ]]; then

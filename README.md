@@ -8,7 +8,8 @@ Install Docker Compose. On the server, run:
 ./start
 ```
 
-Open [HomeMon](http://127.0.0.1:8170/) and choose **Main host**.
+Open [HomeMon](http://127.0.0.1:8170/) and choose **Main host**. The server enrolls itself automatically and starts
+sending readings. Its device identity is stored in a Docker volume.
 
 To connect devices on your LAN, start with `./start lan 192.168.1.10`
 using your server’s private IP. Run `./start ca > homemon-ca.pem` on

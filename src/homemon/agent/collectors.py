@@ -1,6 +1,7 @@
 """Read-only Linux collectors. Optional adapters implement Collector without privileges."""
 
 import math
+import os
 import platform
 import re
 import shutil
@@ -216,7 +217,7 @@ class LinuxCollector:
 
         gpu_found = False
         specs = {
-            "hostname": platform.node(),
+            "hostname": os.getenv("HOMEMON_HOST_NAME") or platform.node(),
             "os": platform.platform(),
             "cpu": platform.processor() or "See /proc/cpuinfo",
             "ram_bytes": str(memory.total),

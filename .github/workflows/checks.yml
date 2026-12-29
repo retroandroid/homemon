@@ -84,6 +84,19 @@ jobs:
           curl --fail --retry 10 --retry-delay 2 http://127.0.0.1:8000/health/ready
           docker compose exec -T api python -c 'from homemon.api.config import settings; import httpx; r=httpx.get("http://127.0.0.1:8000/v1/devices",headers={"Authorization":"Bearer "+settings.admin_token}); r.raise_for_status()'
           docker compose exec -T -e HOMEMON_URL=http://127.0.0.1:8000 api python - < scripts/remote_smoke.py
+          python3 - <<'PY'
+          import json, time, urllib.request
+          req = urllib.request.Request("http://127.0.0.1:8170/data/devices", headers={"X-HomeMon-Dashboard": "1"})
+          for attempt in range(20):
+              with urllib.request.urlopen(req, timeout=5) as response:
+                  devices = json.load(response)
+              active = [d for d in devices if d["name"] == "Home server" and d.get("latest")]
+              if active and any(d["id"] != active[0]["id"] and d.get("latest") for d in devices):
+                  break
+              time.sleep(1)
+          else:
+              raise SystemExit("Dashboard did not show server telemetry and the separate probe")
+          PY
           HOMEMON_DIR="$PWD" bash scripts/backup.sh
           bash scripts/verify-restore.sh backups/*.dump
           bash scripts/rollback-drill.sh homemon:ci
