@@ -59,3 +59,18 @@ async def test_vm_selection_keeps_host_and_guest_metrics_separate(monkeypatch):
         app.query_one("#subject", Select).value = "host"
         await pilot.pause()
         assert app.query_one("#metric", Select).value == "cpu.utilization"
+
+
+async def test_compact_layout_shows_cards_and_chart_without_scrolling():
+    app = Dashboard(demo=True)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        assert app.has_class("compact")
+        assert "42.0 %" in str(app.query_one("#card-0", Static).content)
+        assert "60 samples" in str(app.query_one("#history-caption", Static).content)
+        chart = app.query_one("#chart")
+        assert chart.region.bottom <= app.query_one("#status").region.y
+        await pilot.press("v")
+        assert app.focused is app.query_one("#subject")
+        await pilot.press("m")
+        assert app.focused is app.query_one("#metric")

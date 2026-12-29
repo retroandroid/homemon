@@ -3,13 +3,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.events import Resize
 from textual.widgets import (
     DataTable,
     Footer,
-    Header,
     Input,
     Select,
     Sparkline,
@@ -35,14 +36,58 @@ VM_METRICS = [
 ]
 
 
+def format_number(value: float | None, unit: str) -> str:
+    if value is None:
+        return "Unavailable"
+    if unit == "B/s":
+        if value >= 1024**2:
+            return f"{value / 1024**2:,.1f} MiB/s"
+        if value >= 1024:
+            return f"{value / 1024:,.1f} KiB/s"
+    if unit == "MiB" and value >= 1024:
+        return f"{value / 1024:,.1f} GiB"
+    return f"{value:,.1f} {unit}"
+
+
+def metric_cards(sample: dict[str, Any], prefix: str) -> list[tuple[str, str]]:
+    readings = sample.get("readings", {})
+
+    def reading(key: str) -> str:
+        item = readings.get(key, {})
+        return format_number(item.get("value"), item.get("unit", ""))
+
+    if prefix:
+        return [
+            ("CPU  /  HOST CORE", reading(prefix + "cpu")),
+            ("RESIDENT RAM", reading(prefix + "rss")),
+            (
+                "DISK  /  READ · WRITE",
+                f"{reading(prefix + 'read')} · {reading(prefix + 'write')}",
+            ),
+            (
+                "NETWORK  /  RX · TX",
+                f"{reading(prefix + 'rx')} · {reading(prefix + 'tx')}",
+            ),
+        ]
+    totals = []
+    for key in ("rx_bytes_s", "tx_bytes_s"):
+        known = [i[key] for i in sample.get("interfaces", []) if i.get(key) is not None]
+        totals.append(format_number(sum(known) if known else None, "B/s"))
+    return [
+        ("CPU UTILIZATION", reading("cpu.utilization")),
+        ("MEMORY UTILIZATION", reading("memory.utilization")),
+        ("ROOT DISK USED", reading("storage.root.utilization")),
+        ("NETWORK  /  RX · TX", " · ".join(totals)),
+    ]
+
+
 def vm_lines(sample: dict[str, Any], prefix: str) -> list[str]:
     specs = sample["specs"]
     lines = [
         f"{specs[prefix + 'name']} • {specs.get(prefix + 'state', 'unknown')}",
-        prefix[3:-1],
         specs.get(prefix + "os", ""),
-        specs.get(prefix + "adapters", ""),
         "",
+        "ALLOCATION",
     ]
     for name, key in [
         ("Assigned CPUs", "vcpus"),
@@ -52,6 +97,8 @@ def vm_lines(sample: dict[str, Any], prefix: str) -> list[str]:
         ("Image size on host", "allocated"),
         *VM_METRICS[:-1],
     ]:
+        if key == "cpu":
+            lines.extend(["", "LIVE RESOURCE DETAILS"])
         reading = sample["readings"].get(prefix + key, {})
         value = reading.get("value")
         display = (
@@ -62,29 +109,65 @@ def vm_lines(sample: dict[str, Any], prefix: str) -> list[str]:
         lines.append(f"{name.split(' • ')[0]}: {display}")
     return lines + [
         "",
-        "CPU 100% = one host core. RAM and disk I/O include VM process overhead. Image size excludes unattached snapshots.",
+        "NETWORK ADAPTERS",
+        specs.get(prefix + "adapters", "Unavailable"),
+        "",
+        "CPU 100% = one host core. Resident RAM includes VM process overhead.",
+        "Image size covers attached images only.",
+        f"VM UUID: {prefix[3:-1]}",
     ]
 
 
 class Dashboard(App[None]):
     AUTO_FOCUS = "#devices"
-    TITLE = "HomeMon • enrolled network"
+    TITLE = "HomeMon"
     CSS = """
-    Screen { background: #0a111e; color: #d5e4f7; }
-    Header { background: #14243b; }
-    #summary { height: 3; padding: 1 2; color: #53dbc7; }
-    #search { margin: 0 1; }
+    Screen { background: #0b1017; color: #e3ebf5; }
+    #masthead { height: 3; padding: 1 2; background: #152131; }
+    #brand { width: 20; color: #64e6be; text-style: bold; }
+    #summary { width: 1fr; color: #aabbd0; content-align: right middle; }
     #body { height: 1fr; }
-    DataTable { width: 42%; margin: 1; background: #101c2e; }
-    #detail { width: 58%; padding: 1 2; border: round #274462; }
+    #sidebar { width: 30%; min-width: 22; max-width: 37; height: 1fr; background: #111a26; padding: 0 1; }
+    #device-label { height: 2; padding: 1 1 0 1; color: #9fbbd5; text-style: bold; }
+    #search { height: 3; margin-bottom: 1; background: #0b131d; border: round #2c435b; }
+    #search:focus { border: round #64e6be; }
+    DataTable { height: 1fr; background: #111a26; color: #e3ebf5; }
+    DataTable > .datatable--header { background: #18283a; color: #9fbbd5; }
+    DataTable > .datatable--cursor { background: #224437; color: #d6ffee; }
+    #main { width: 1fr; height: 1fr; padding: 0 1; }
+    #title { height: 2; padding: 1 1 0 1; text-style: bold; color: #f1f7ff; }
+    #controls { height: 3; margin-bottom: 1; }
+    #subject { width: 3fr; }
+    #metric { width: 2fr; margin-left: 1; }
+    Select { background: #111c29; }
+    #cards { height: 5; layout: grid; grid-size: 4 1; grid-gutter: 0 1; margin-bottom: 1; }
+    .metric { height: 100%; border-top: solid #386952; padding: 0 1; background: #142331; }
+    #chart { height: 6; padding: 0 1; background: #111c29; margin-bottom: 1; }
+    #history-caption { height: 1; color: #9fbbd5; }
+    Sparkline { height: 4; color: #64e6be; }
+    #detail { height: 1fr; min-height: 2; padding: 0 1; background: #111a26; }
     #info { height: auto; }
-    Sparkline { height: 4; color: #53dbc7; margin: 1 0; }
-    #status { height: 2; padding: 0 2; color: #f5be67; }
+    #status { height: 1; padding: 0 2; color: #aabbd0; background: #152131; }
+    Footer { background: #111a26; }
+    .compact #sidebar { width: 22; }
+    .compact #brand { width: 11; }
+    .compact #summary { content-align: left middle; }
+    .compact #cards { grid-size: 2 2; height: 6; }
+    .compact .metric { border-top: none; }
+    .compact #chart { height: 4; }
+    .compact Sparkline { height: 3; }
+    .small #body { layout: vertical; }
+    .small #sidebar { width: 100%; max-width: 100%; height: 7; }
+    .small #search { margin-bottom: 0; }
+    .small #main { width: 100%; height: 1fr; }
+    .small #cards { margin-bottom: 0; }
     """
     BINDINGS = [
         ("q", "quit", "Quit"),
         ("r", "refresh", "Refresh"),
         ("/", "search", "Search"),
+        ("v", "view", "Host / VM"),
+        ("m", "metric", "Metric"),
     ]
 
     def __init__(
@@ -99,28 +182,54 @@ class Dashboard(App[None]):
         self.chart_prefix = ""
 
     def compose(self) -> ComposeResult:
-        yield Header()
-        yield Static("Connecting…", id="summary")
-        yield Input(placeholder="Search enrolled devices  /", id="search")
+        with Horizontal(id="masthead"):
+            yield Static("HOMEMON", id="brand")
+            yield Static("Connecting…", id="summary", markup=False)
         with Horizontal(id="body"):
-            yield DataTable(id="devices", cursor_type="row")
-            with VerticalScroll(id="detail"):
-                yield Select(
-                    [("Host", "host")], value="host", allow_blank=False, id="subject"
-                )
-                yield Select(
-                    HOST_METRICS,
-                    value="cpu.utilization",
-                    allow_blank=False,
-                    id="metric",
-                )
-                yield Sparkline([], id="history")
-                yield Static("Select a device", id="info", markup=False)
-        yield Static("", id="status")
+            with Vertical(id="sidebar"):
+                yield Static("DEVICES", id="device-label")
+                yield Input(placeholder="Find a device", id="search")
+                yield DataTable(id="devices", cursor_type="row")
+            with Vertical(id="main"):
+                yield Static("Select a device", id="title", markup=False)
+                with Horizontal(id="controls"):
+                    yield Select(
+                        [("Host", "host")],
+                        value="host",
+                        allow_blank=False,
+                        id="subject",
+                    )
+                    yield Select(
+                        HOST_METRICS,
+                        value="cpu.utilization",
+                        allow_blank=False,
+                        id="metric",
+                    )
+                with Vertical(id="cards"):
+                    for index in range(4):
+                        yield Static(
+                            "", id=f"card-{index}", classes="metric", markup=False
+                        )
+                with Vertical(id="chart"):
+                    yield Static("HISTORY", id="history-caption", markup=False)
+                    yield Sparkline([], id="history")
+                with VerticalScroll(id="detail"):
+                    yield Static("Select a device", id="info", markup=False)
+        yield Static("", id="status", markup=False)
         yield Footer()
 
+    def on_resize(self, event: Resize) -> None:
+        self.set_class(event.size.width < 102, "compact")
+        self.set_class(event.size.width < 66, "small")
+
+    def action_view(self) -> None:
+        self.query_one("#subject", Select).focus()
+
+    def action_metric(self) -> None:
+        self.query_one("#metric", Select).focus()
+
     def on_mount(self) -> None:
-        self.query_one(DataTable).add_columns("Device", "State", "CPU", "Alerts")
+        self.query_one(DataTable).add_columns("Device", "State")
         self.set_interval(5, self.action_refresh)
         self.action_refresh()
 
@@ -148,7 +257,7 @@ class Dashboard(App[None]):
             self.query_one("#status", Static).update(
                 "Updated "
                 + datetime.now().strftime("%H:%M:%S")
-                + " • interface traffic includes LAN • unavailable sensors show reasons"
+                + "   /   Refreshes every 5 s"
             )
             self.render_rows()
             if self.selected:
@@ -166,28 +275,29 @@ class Dashboard(App[None]):
         for device in self.devices:
             if query not in device["name"].lower():
                 continue
-            value = (
-                (device.get("latest") or {})
-                .get("readings", {})
-                .get("cpu.utilization", {})
-                .get("value")
-            )
             visible.append(device["id"])
             table.add_row(
                 device["name"],
-                "REVOKED"
-                if device["revoked"]
-                else "STALE"
-                if device["stale"]
-                else "ONLINE",
-                f"{value:.1f}%" if value is not None else "N/A",
-                str(len(device["alerts"])),
+                Text(
+                    "REVOKED"
+                    if device["revoked"]
+                    else "STALE"
+                    if device["stale"]
+                    else "ONLINE",
+                    style="#fb916e"
+                    if device["revoked"] or device["stale"]
+                    else "#64e6be",
+                ),
                 key=device["id"],
             )
 
         if not visible:
             self.selected = None
             self.query_one("#info", Static).update("No matching devices")
+            self.query_one("#title", Static).update("No device selected")
+            self.query_one("#history-caption", Static).update("HISTORY")
+            for index in range(4):
+                self.query_one(f"#card-{index}", Static).update("")
             self.query_one(Sparkline).data = []
         elif self.selected in visible:
             table.move_cursor(row=visible.index(self.selected))
@@ -242,6 +352,25 @@ class Dashboard(App[None]):
                     else HOST_METRICS
                 )
                 chart.value = prefix + "cpu" if prefix else "cpu.utilization"
+        title = specs.get(prefix + "name", device["name"]) if prefix else device["name"]
+        state = (
+            specs.get(prefix + "state", "Unknown")
+            if prefix
+            else (
+                "Revoked"
+                if device["revoked"]
+                else "Stale"
+                if device["stale"]
+                else "Online"
+            )
+        )
+        self.query_one("#title", Static).update(f"{title}   /   {state}")
+        for index, (label, display) in enumerate(metric_cards(sample, prefix)):
+            card = Text(label + "\n", style="bold #9fbbd5")
+            card.append(
+                display, style="bold #eaf5ff" if display != "Unavailable" else "#9fbbd5"
+            )
+            self.query_one(f"#card-{index}", Static).update(card)
         lines = [
             device["name"],
             f"Last contact: {device['last_contact']}",
@@ -273,12 +402,23 @@ class Dashboard(App[None]):
                 f"{interface['name']}: ↓ {round(rx) if rx is not None else 'N/A'} B/s ↑ {round(tx) if tx is not None else 'N/A'} B/s\nTotals RX {interface['rx_bytes']} / TX {interface['tx_bytes']} bytes\nLink {interface['speed_mbps'] or 'N/A'} Mbps • Wi-Fi signal {interface['wifi_signal_dbm'] if interface['wifi_signal_dbm'] is not None else 'N/A'} dBm • Wi-Fi link {interface['wifi_link_mbps'] or 'N/A'} Mbps\n{interface['details']}\n{interface.get('unavailable', {})}"
             )
         if prefix:
-            lines = lines[:3] + [""] + vm_lines(sample, prefix)
+            lines = vm_lines(sample, prefix)
+            lines.extend(
+                [
+                    "",
+                    f"Host: {device['name']}",
+                    f"Sample: {sample.get('captured_at', 'unavailable')}",
+                ]
+            )
         elif len(subjects) > 1:
             lines[6:6] = (
                 ["VIRTUAL MACHINES"] + [label for label, _ in subjects[1:]] + [""]
             )
-        self.query_one("#info", Static).update("\n".join(lines))
+        detail = Text()
+        for line in lines:
+            heading = line.isupper() or line.startswith(("NETWORK ", "ALERTS:"))
+            detail.append(line + "\n", style="bold #88c9ee" if heading else None)
+        self.query_one("#info", Static).update(detail)
         metric = str(self.query_one("#metric", Select).value)
         try:
             history: list[dict[str, Any]]
@@ -321,6 +461,11 @@ class Dashboard(App[None]):
                 if value is not None:
                     values.append(value)
             self.query_one(Sparkline).data = values
+            self.query_one("#history-caption", Static).update(
+                f"HISTORY   /   {len(values)} samples"
+                if values
+                else "HISTORY   /   No readings for this metric"
+            )
         except httpx.HTTPError:
             if (
                 self.selected == device_id
