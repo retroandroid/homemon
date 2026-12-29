@@ -42,6 +42,8 @@ def main() -> None:
     elif sys.argv[1:] == ["report"]:
         identity = json.loads(IDENTITY.read_text())
         device_id = str(UUID(identity["id"]))
+        heartbeat = STATE / "last-report"
+        heartbeat.unlink(missing_ok=True)
         run(
             os.environ["HOMEMON_URL"],
             device_id,
@@ -49,6 +51,7 @@ def main() -> None:
             STATE / f"{device_id}.db",
             10,
             1440,
+            heartbeat=heartbeat,
         )
     else:
         raise SystemExit("Expected enroll or report")

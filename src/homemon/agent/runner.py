@@ -70,7 +70,14 @@ def validate_url(url: str) -> None:
 
 
 def run(
-    url: str, device_id: str, token: str, state: Path, interval: float, capacity: int
+    url: str,
+    device_id: str,
+    token: str,
+    state: Path,
+    interval: float,
+    capacity: int,
+    *,
+    heartbeat: Path | None = None,
 ) -> None:
     validate_url(url)
     if interval < 1:
@@ -138,6 +145,8 @@ def run(
                                 break
                             response.raise_for_status()
                             buffer.ack(seq)
+                            if heartbeat is not None:
+                                heartbeat.touch()
                             failures = 0
                         except httpx.HTTPError:
                             failures = min(failures + 1, 10)

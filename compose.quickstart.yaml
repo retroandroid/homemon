@@ -65,7 +65,10 @@ services:
         condition: service_completed_successfully
         restart: true
     healthcheck:
-      disable: true
+      test: [CMD, python, -c, "import os,time; assert time.time()-os.stat('/var/lib/homemon/last-report').st_mtime < 60"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
