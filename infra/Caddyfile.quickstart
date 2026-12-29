@@ -1,5 +1,6 @@
 {
     auto_https disable_redirects
+    default_sni {$HOMEMON_TLS_HOST:localhost}
     servers {
         protocols h1 h2
         max_header_size 16KB
