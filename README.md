@@ -65,3 +65,11 @@ inventory and history. The browser never receives the API credential. Use
 this local service on a trusted workstation where local users are allowed
 to see the host telemetry. The SSH terminal dashboard remains available
 with `make dashboard`.
+
+For a guided first run on the home server, use `make server` from the
+checkout. Open the browser dashboard and select **Setup**. Choose **Linux
+device** to enroll a sender and get its device token and Bash setup command.
+Enter the home server administrator token to authorize enrollment. The agent
+command prompts for the device token and runs in the foreground. A device on
+the LAN needs the private HTTPS endpoint and its trusted CA as described in
+[deployment](docs/deployment.md). An SSH tunnel can use loopback HTTP instead.

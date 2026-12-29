@@ -52,3 +52,10 @@ vertical-smoke:
 .PHONY: web
 web:
 	$(UV) run --locked $(if $(wildcard .env),--env-file .env) homemon web
+
+.PHONY: server
+server: setup
+	test -f .env || (umask 077 && cp .env.example .env)
+	$(UV) run --locked python scripts/init_env.py
+	$(MAKE) up
+	$(MAKE) web

@@ -133,3 +133,9 @@ footer { border-top: 1px solid var(--rule); margin-top: 24px; padding: 12px 0 25
   .selectors .control { flex: 1; min-width: 0; }
   .selectors select { min-width: 0; max-width: 100%; }
 }
+#setup { width: min(560px, calc(100% - 28px)); border: 1px solid var(--rule); background: var(--surface); color: var(--ink); padding: 20px; }
+#setup::backdrop { background: #11182788; }
+#setup .control, #setup p { margin-top: 12px; }
+#setup input, #setup textarea { width: 100%; padding: 8px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); font: inherit; }
+#setup button[type=submit], #copy-command { margin-top: 12px; }
+#setup pre { padding: 12px; background: var(--paper); }

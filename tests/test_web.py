@@ -23,6 +23,14 @@ def test_web_index_and_proxy_boundary(monkeypatch):
                 200, json=[], request=web.httpx.Request("GET", url)
             )
 
+        async def post(self, url, *, json):
+            calls.append((url, json))
+            return web.httpx.Response(
+                201,
+                json={"id": "fixture", "token": "device-only"},
+                request=web.httpx.Request("POST", url),
+            )
+
     monkeypatch.setattr(web.httpx, "AsyncClient", Client)
     with TestClient(
         web.create_app("http://127.0.0.1:8000", "server-only"),
@@ -50,3 +58,20 @@ def test_web_index_and_proxy_boundary(monkeypatch):
         assert c.post("/data/devices", headers=browser).status_code == 405
         assert c.get("/data/devices", headers=browser).json() == []
         assert calls == ["http://127.0.0.1:8000/v1/devices"]
+
+        body = {"name": "Laptop"}
+        assert c.post("/data/enrollment", headers=browser, json=body).status_code == 401
+        admin = {**browser, "Authorization": "Bearer server-only"}
+        assert (
+            c.post(
+                "/data/enrollment",
+                headers={**admin, "sec-fetch-site": "cross-site"},
+                json=body,
+            ).status_code
+            == 403
+        )
+        created = c.post("/data/enrollment", headers=admin, json=body)
+        assert created.status_code == 201
+        assert created.json() == {"id": "fixture", "token": "device-only"}
+        assert created.headers["cache-control"] == "no-store"
+        assert calls[-1] == ("http://127.0.0.1:8000/v1/devices", body)
