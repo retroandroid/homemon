@@ -48,3 +48,7 @@ infra-check:
 	docker compose --env-file .env.example config --quiet
 vertical-smoke:
 	$(UV) run --locked python scripts/vertical_smoke.py
+
+.PHONY: web
+web:
+	$(UV) run --locked $(if $(wildcard .env),--env-file .env) homemon web

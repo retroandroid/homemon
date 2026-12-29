@@ -54,3 +54,12 @@ contributing to a counter require a fresh pair of samples. If a verified
 VM process is active while the management service reports a stopped or
 unknown state, the dashboard labels the state as unconfirmed and shows
 the process counters it can access.
+
+The browser dashboard groups kernel measurements into components and keeps
+their original sensor labels available in the details. On Linux, hwmon
+temperature, fan speed, fan duty, clock, voltage, current, energy, power and
+humidity channels are collected where readable. The agent also collects
+thermal zones, reported power-supply endpoints, logical CPU loads and
+per-block-device read/write rates. Board and USB power channels retain their
+source labels. They cannot identify an unlabeled VRM or measure a PSU's wall
+input. A device without readable telemetry appears as unavailable.

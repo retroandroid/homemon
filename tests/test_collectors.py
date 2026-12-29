@@ -116,3 +116,30 @@ def test_rapl_power_is_delta_measured_and_reset_is_unavailable(tmp_path):
         reset = collector.collect().readings["cpu.power"]
         assert reset.value is None
         assert "reset or wrapped" in reset.reason
+
+
+def test_sensor_units_for_board_and_power_supply(tmp_path):
+    hw = tmp_path / "class/hwmon/hwmon0"
+    hw.mkdir(parents=True)
+    for name, value in {
+        "name": "nct6798",
+        "in0_input": "1200",
+        "curr1_input": "1500",
+        "pwm1": "128",
+        "pwm1_enable": "1",
+        "temp1_input": "38500",
+        "temp1_label": "SYSTIN",
+    }.items():
+        (hw / name).write_text(value)
+    supply = tmp_path / "class/power_supply/test-usb"
+    supply.mkdir(parents=True)
+    (supply / "type").write_text("USB")
+    (supply / "power_now").write_text("12300000")
+    (supply / "temp").write_text("285")
+    readings = sensors(tmp_path)
+    assert readings["sensor.nct6798.hwmon0.SYSTIN.temp1_input"].value == 38.5
+    assert readings["sensor.nct6798.hwmon0.in0_input.in0_input"].value == 1.2
+    assert readings["sensor.nct6798.hwmon0.curr1_input.curr1_input"].value == 1.5
+    assert not any("enable" in key for key in readings)
+    assert readings["supply.test-usb.power_now"].value == 12.3
+    assert readings["supply.test-usb.temp"].value == 28.5

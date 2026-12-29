@@ -1,0 +1,361 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const deviceMenu = $("device");
+const metricMenu = $("metric");
+const chart = $("chart");
+let latest = null;
+let selected = "";
+let history = [];
+let historyDevice = "";
+let busy = false;
+let labels = new Map();
+
+function format(value, unit) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (unit === "bytes" || unit === "B/s") {
+    const sizes = unit === "bytes" ? ["B", "KiB", "MiB", "GiB", "TiB"] : ["B/s", "KiB/s", "MiB/s", "GiB/s"];
+    let i = 0;
+    while (Math.abs(value) >= 1024 && i < sizes.length - 1) { value /= 1024; i++; }
+    unit = sizes[i];
+  }
+  return `${new Intl.NumberFormat(undefined, {maximumFractionDigits: Math.abs(value) >= 100 ? 0 : 1}).format(value)}${unit === "%" ? "" : " "}${unit}`;
+}
+
+const pretty = (value) => value.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+const sensorNames = {
+  edge: "GPU edge", junction: "GPU hotspot", mem: "GPU memory",
+  SYSTIN: "System temperature", CPUTIN: "CPU socket sensor",
+  lclk: "Memory clock", sclk: "Graphics clock",
+  PCH_CHIP_TEMP: "Chipset temperature", PCH_CPU_TEMP: "Chipset CPU sensor",
+  PCH_CHIP_CPU_MAX_TEMP: "Chipset CPU max sensor",
+};
+
+function sensorLabel(label, file) {
+  if (Object.hasOwn(sensorNames, label)) return sensorNames[label];
+  if (label !== file && !/^(temp|fan|in|curr|power|freq|energy|humidity)\d+$/.test(label)) return label;
+  const m = file.match(/^(temp|fan|in|curr|power|freq|energy|humidity|pwm)(\d+)/);
+  if (!m) return pretty(label);
+  const names = {temp:"Temperature",fan:"Fan",in:"Voltage",curr:"Current",power:"Power",freq:"Clock",energy:"Energy",humidity:"Humidity",pwm:"Fan duty"};
+  return `${names[m[1]]} ${m[2]}${file.endsWith("_average") ? " average" : ""}`;
+}
+
+function groups(sample) {
+  const result = new Map();
+  const specs = sample.specs || {};
+  function group(id, title, icon, description = "", note = "No readable sensor exposed by this host.") {
+    if (!result.has(id)) result.set(id, {id, title, icon, description, note, readings: []});
+    return result.get(id);
+  }
+  const cpu = group("cpu", "Processor", "CPU", specs.cpu || "CPU cores and package");
+  const board = group("board", "Motherboard", "MB", specs.motherboard || "Board, chipset and controller channels");
+  const vrm = group("vrm", "Voltage regulators", "VRM", "Power delivery", "No channel explicitly identifies a VRM. Unlabeled board channels are listed under Motherboard.");
+  const psu = group("psu", "Power supply", "PSU", "PSU telemetry and wall input", "No supported PSU sensor exposed. Wall input requires a separate meter.");
+  const fans = group("fans", "Cooling", "FAN", "Board and chassis fans");
+  const memory = group("memory", "Memory", "RAM", specs.ram_bytes ? format(Number(specs.ram_bytes), "bytes") + " installed" : "System RAM");
+  const storage = group("storage", "Root filesystem", "FS", "Filesystem utilization");
+  const other = () => group("other", "Other sensors", "I/O", "Thermal zones and auxiliary devices");
+  for (const [key, raw] of Object.entries(sample.readings || {})) {
+    let g, label;
+    if (key.startsWith("sensor.")) {
+      const match = key.match(/^sensor\.([^.]+)\.([^.]+)\.(.*)\.([^.]+)$/);
+      if (!match) continue;
+      const [, driver, chip, name, file] = match;
+      label = sensorLabel(name, file);
+      if (/vrm|vcore vr|voltage regulator/i.test(name)) g = vrm;
+      else if (/^coretemp$|^k10temp$|^zenpower$|^peci/.test(driver)) g = cpu;
+      else if (/^(amdgpu|nouveau|nvidia|i915|xe)$/.test(driver)) {
+        const card = specs[`sensor.${driver}.${chip}`] || Object.keys(specs).find(k => /^gpu\.card\d+$/.test(k))?.split(".")[1] || chip;
+        g = group("gpu:" + card, "Graphics · " + card, "GPU", specs["gpu." + card] || driver);
+      } else if (/^(nvme|drivetemp)$/.test(driver)) {
+        const disk = specs[`sensor.${driver}.${chip}`] || raw.source?.match(/\/(nvme\d+)(?:\/|$)/)?.[1] || chip;
+        const block = specs["storage." + disk] ? disk : specs["storage." + disk + "n1"] ? disk + "n1" : disk;
+        g = group("disk:" + block, "Storage · " + block, "SSD", specs["storage." + block]?.split(";")[0].replace("model=", "") || driver);
+      } else if (/^(corsairpsu|pmbus|dps920ab|ucd9000|fsp3y|crps)/.test(driver)) {
+        g = group("power:" + chip, "Power controller · " + driver, "PWR", chip);
+      } else if (/^spd5118|^jc42/.test(driver)) {
+        g = group("dimm:" + chip, "RAM module · " + chip, "DIMM", driver);
+      } else if (driver === "thermal") {
+        g = group("thermal", "System thermal zones", "TZ", "Kernel thermal zones");
+      } else if (driver.startsWith("ucsi_source_psy_")) {
+        const supply = driver.replaceAll("_", "-");
+        g = group("supply:" + supply, "USB-C power", "USB", "USB-C connector telemetry");
+      } else if (/^r8169|^igc|^mlx|^atl|^ixgbe|^iwlwifi/.test(driver)) {
+        g = group("nic:" + chip, "Network controller", "NIC", driver);
+      } else if (/^nct|^it87|^asus|^wmi|^gigabyte|^acpitz/.test(driver)) {
+        g = raw.unit === "RPM" || raw.unit === "% duty" ? fans : board;
+      } else {
+        g = group("chip:" + chip, pretty(driver), "I/O", chip);
+      }
+    } else if (key.startsWith("cpu.")) {
+      g = cpu;
+      label = key.replace(/^cpu\./,"").replace(/^logical(\d+)\.utilization$/, "Logical CPU $1 · load");
+      if (key === "cpu.power") label = "Package power";
+    } else if (key.startsWith("gpu.")) {
+      const [, id, ...rest] = key.split(".");
+      g = group("gpu:" + id, id.startsWith("card") ? "Graphics · " + id : "Graphics", "GPU", specs["gpu." + id] || "");
+      label = rest.join(" ") || id;
+    } else if (key.startsWith("memory.")) {
+      g = memory; label = key.split(".").at(-1);
+    } else if (key.startsWith("storage.root.")) {
+      g = storage; label = "Space used";
+    } else if (key.startsWith("storage.")) {
+      const [, id, metric] = key.split(".");
+      g = group("disk:" + id, "Storage · " + id, "SSD", specs["storage." + id]?.split(";")[0].replace("model=", "") || "");
+      label = metric === "read_bytes_s" ? "Read throughput" : "Write throughput";
+    } else if (key.startsWith("power.")) {
+      g = psu; label = "Wall input";
+    } else if (key.startsWith("supply.")) {
+      const split = key.lastIndexOf(".");
+      const id = key.slice(7, split);
+      g = group("supply:" + id, id.startsWith("ucsi-") ? "USB-C power" : id, "PWR", raw.scope || "Linux power supply");
+      label = key.slice(split + 1);
+    } else if (key.startsWith("vm.")) {
+      const [, id, field] = key.split(".");
+      g = group("vm:" + id, specs[`vm.${id}.name`] || "Virtual machine", "VM", specs[`vm.${id}.state`] || "");
+      label = ({cpu:"CPU",rss:"Resident RAM",ram:"Assigned RAM",rx:"Adapter receive",tx:"Adapter transmit",read:"Disk reads",write:"Disk writes"})[field] || field;
+    } else {
+      g = other(); label = key;
+    }
+    g.readings.push({...raw, key, label: pretty(label)});
+  }
+  for (const [key, value] of Object.entries(specs)) {
+    if (!key.startsWith("storage.") || key.startsWith("storage.root.")) continue;
+    const disk = key.slice(8);
+    const g = group("disk:" + disk, "Storage · " + disk, "SSD", value.split(";")[0].replace("model=", ""));
+    const sectors = value.match(/sectors_512B=(\d+)/);
+    if (sectors) g.readings.push({label:"Capacity", value:Number(sectors[1]) * 512, unit:"bytes", source:"Linux block device capacity"});
+  }
+  for (const i of sample.interfaces || []) {
+    const virtual = /^(veth|br-|docker|tailscale|tun|tap|virbr)/.test(i.name);
+    const g = virtual ? group("virtual-net", "Virtual interfaces", "NET", "Containers, bridges and tunnels") :
+      group("net:" + i.name, "Network · " + i.name, "NET", "Interface traffic");
+    for (const [field, label, unit] of [
+      ["rx_bytes_s","Receive","B/s"],["tx_bytes_s","Transmit","B/s"],
+      ["rx_bytes","Received total","bytes"],["tx_bytes","Sent total","bytes"],
+      ["speed_mbps","Link speed","Mbps"],["wifi_signal_dbm","Wi-Fi signal","dBm"],["wifi_link_mbps","Wi-Fi link speed","Mbps"],
+    ]) {
+      if (i[field] == null && !field.endsWith("_bytes_s")) continue;
+      g.readings.push({key:`interface:${i.name}:${field}`, label:virtual ? i.name + " · " + label : label, value:i[field], unit, source:"Host interface counters"});
+    }
+  }
+  const order = (g) => ({cpu:0,gpu:1,board:2,memory:3,disk:4,storage:5,fans:6,vrm:7,psu:8,nic:9,net:10,vm:13})[g.id.split(":")[0]] ?? 11;
+  return Array.from(result.values()).sort((a,b) => order(a)-order(b) || a.title.localeCompare(b.title));
+}
+
+function representative(component) {
+  const values = component.readings.filter(r => Number.isFinite(r.value));
+  const temps = values.filter(r => r.unit === "°C");
+  if (temps.length) return temps.find(r => /package id|composite|^gpu hotspot$|^system temperature$/i.test(r.label)) ||
+    temps.reduce((a,b) => a.value >= b.value ? a : b);
+  return values.find(r => /utilization|power|throughput|fan|resident ram/i.test(r.label)) || values[0];
+}
+
+function overview(sample) {
+  const find = (predicate) => Object.entries(sample.readings || {}).find(predicate)?.[1];
+  const cpu = find(([key, r]) => /sensor\.(coretemp|k10temp|zenpower)\./.test(key) && /package id|tdie|tctl/i.test(key) && r.unit === "°C")
+    || find(([key, r]) => /sensor\.(coretemp|k10temp|zenpower)\./.test(key) && r.unit === "°C" && r.value != null);
+  const gpu = find(([key, r]) => /sensor\.(amdgpu|nvidia)\./.test(key) && /junction/i.test(key) && r.value != null)
+    || find(([key, r]) => /sensor\.(amdgpu|nvidia)\./.test(key) && r.unit === "°C" && r.value != null);
+  const board = find(([key,r]) => /sensor\.(nct\w+|it87\w*)\./.test(key) && /SYSTIN/i.test(key) && r.value != null);
+  const memory = sample.readings?.["memory.utilization"];
+  const items = [
+    ["Processor", cpu, cpu ? "CPU temperature" : "Temperature unavailable"],
+    ["Graphics", gpu, gpu ? "GPU temperature" : "Temperature unavailable"],
+    ["Motherboard", board, board ? "System sensor" : "Temperature unavailable"],
+    ["Memory", memory, "System RAM used"],
+  ];
+  $("metrics").replaceChildren(...items.map(([label, reading, note]) => {
+    const node = $("metric-template").content.cloneNode(true);
+    node.querySelector(".metric-label").textContent = label;
+    node.querySelector(".metric-value").textContent = format(reading?.value, reading?.unit);
+    node.querySelector(".metric-note").textContent = note;
+    return node;
+  }));
+}
+
+function componentDetail(component, focus) {
+  selected = component.id;
+  $("detail").hidden = false;
+  $("detail-category").textContent = component.icon;
+  $("detail-title").textContent = component.title;
+  $("detail-description").textContent = component.description || component.note;
+  if (!focus && $("readings").contains(document.activeElement)) return;
+  const rows = component.readings.map(r => {
+    const row = document.createElement("div"); row.className = "reading-row";
+    const left = document.createElement("div");
+    const label = document.createElement(r.key && labels.has(r.key) ? "button" : "span");
+    label.textContent = r.label;
+    if (label.tagName === "BUTTON") {
+      label.className = "reading-button";
+      label.addEventListener("click", () => { metricMenu.value = r.key; draw(); $("chart").scrollIntoView({block:"nearest"}); });
+    }
+    const source = document.createElement("small"); source.className = "reading-source";
+    source.textContent = r.value == null ? (r.reason || "Unavailable") : (r.scope || r.source || "");
+    if (r.source) source.title = r.source;
+    left.append(label, source);
+    const right = document.createElement("span"); right.className = "reading-number";
+    right.textContent = format(r.value, r.unit);
+    row.append(left, right);
+    return row;
+  });
+  if (!rows.length) {
+    const note = document.createElement("p"); note.className = "muted"; note.textContent = component.note; rows.push(note);
+  }
+  $("readings").replaceChildren(...rows);
+  for (const button of document.querySelectorAll(".component")) button.setAttribute("aria-pressed", String(button.dataset.component === selected));
+  if (focus) { $("detail").focus({preventScroll:true}); $("detail").scrollIntoView({block:"nearest"}); }
+}
+
+const option = (value, label) => new Option(label, value);
+function readingAt(sample, key) {
+  if (key.startsWith("interface:")) {
+    const [, iface, field] = key.split(":");
+    return sample.interfaces?.find(x => x.name === iface)?.[field] ?? null;
+  }
+  return sample.readings?.[key]?.value ?? null;
+}
+function draw() {
+  const width = chart.clientWidth, height = chart.clientHeight;
+  if (!width || !height) return;
+  const ratio = window.devicePixelRatio || 1;
+  chart.width = Math.round(width * ratio); chart.height = Math.round(height * ratio);
+  const ctx = chart.getContext("2d"); ctx.scale(ratio, ratio);
+  const key = metricMenu.value;
+  const descriptor = labels.get(key);
+  const data = history.map(point => readingAt(point, key));
+  const measured = data.filter(Number.isFinite);
+  if (!measured.length) {
+    $("chart-status").textContent = "No history for this reading yet";
+    ctx.fillStyle = "#a4b4c8"; ctx.font = "13px system-ui";
+    ctx.fillText("Waiting for samples", 12, 28);
+    return;
+  }
+  $("chart-status").textContent = `${measured.length} samples · ${descriptor?.label || "Reading"}`;
+  const min = Math.min(...measured), max = Math.max(...measured);
+  const low = descriptor?.unit === "%" ? 0 : min - Math.max((max-min)*.1, .5);
+  const high = descriptor?.unit === "%" ? Math.max(100,max) : max + Math.max((max-min)*.1,.5);
+  const left = 71, top = 9, bottom = height - 22, right = width - 8;
+  for (let i=0; i<4; i++) {
+    const y = top + (bottom-top)*i/3;
+    ctx.strokeStyle="#27354a";ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
+    ctx.fillStyle="#a4b4c8";ctx.font="11px system-ui";
+    ctx.fillText(format(high-(high-low)*i/3,descriptor?.unit || ""),1,y+5,left-4);
+  }
+  function timeLabel(value) {
+    const date = new Date(value);
+    return Number.isFinite(date.valueOf()) ? date.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}) : "";
+  }
+  const captures = history.map(point => Date.parse(point.captured_at));
+  const first = captures[0], last = captures.at(-1);
+  ctx.fillText(timeLabel(history[0]?.captured_at),left,bottom+17);
+  ctx.textAlign="right";ctx.fillText(timeLabel(history.at(-1)?.captured_at),right,bottom+17);
+  ctx.strokeStyle="#63e2b9";ctx.fillStyle="#63e2b9";ctx.lineWidth=2;
+  let previous=null;
+  data.forEach((v,i) => {
+    if (!Number.isFinite(v)) { previous=null; return; }
+    const fraction = last > first && Number.isFinite(captures[i]) ? (captures[i]-first)/(last-first) : i/Math.max(1,data.length-1);
+    const point = [left+(right-left)*fraction,bottom-(bottom-top)*(v-low)/(high-low)];
+    if (previous) {
+      ctx.beginPath();ctx.moveTo(...previous);ctx.lineTo(...point);ctx.stroke();
+    } else {
+      ctx.beginPath();ctx.arc(...point,2.4,0,Math.PI*2);ctx.fill();
+    }
+    previous=point;
+  });
+}
+
+function render(device) {
+  latest = device;
+  const sample = device?.latest || {};
+  $("host-title").textContent = device?.name || "No enrolled devices";
+  const hostSpecs = sample.specs || {};
+  $("host-description").textContent = [hostSpecs.cpu, hostSpecs.motherboard].filter(Boolean).join("  ·  ") || (device ? "Waiting for hardware readings" : "Enroll a host to see live readings.");
+  overview(sample);
+  const components = device ? groups(sample) : [];
+  labels = new Map(components.flatMap(g => g.readings.filter(r => r.key && r.value != null).map(r => [r.key, {...r, label: g.title + " · " + r.label}])));
+  const oldMetric = metricMenu.value;
+  const options = Array.from(labels, ([key, r]) => option(key, r.label));
+  if (JSON.stringify(options.map(o => [o.value,o.text])) !== JSON.stringify(Array.from(metricMenu.options,o => [o.value,o.text]))) {
+    metricMenu.replaceChildren(...options);
+    const firstTemp = Array.from(labels).find(([key,r]) => r.unit === "°C" && /package id|tctl|tdie/i.test(key))?.[0]
+      || Array.from(labels).find(([,r]) => r.unit === "°C")?.[0];
+    metricMenu.value = labels.has(oldMetric) ? oldMetric : firstTemp || labels.keys().next().value || "";
+  }
+  const auxiliary = g => /^(thermal|supply:|chip:|other|virtual-net)/.test(g.id);
+  const focusedComponent = document.activeElement?.dataset?.component;
+  function componentButton(g) {
+    const button = $("component-template").content.firstElementChild.cloneNode(true);
+    const measured = g.readings.filter(r => Number.isFinite(r.value)).length, key = representative(g);
+    button.dataset.component = g.id;
+    button.setAttribute("aria-pressed",String(g.id === selected));
+    button.querySelector(".component-icon").textContent = g.icon;
+    button.querySelector(".component-title").textContent = g.title;
+    button.querySelector(".component-description").textContent = g.description || g.note;
+    button.querySelector(".component-status").textContent = measured ? `${measured} ${measured === 1 ? "reading" : "readings"}` : "Unavailable";
+    const value = button.querySelector(".component-reading");
+    value.textContent = key ? format(key.value,key.unit) : "No telemetry";
+    if (!key) value.classList.add("muted");
+    button.addEventListener("click", () => componentDetail(g, true));
+    return button;
+  }
+  $("components").replaceChildren(...components.filter(g => !auxiliary(g)).map(componentButton));
+  const extras = components.filter(auxiliary);
+  $("auxiliary").hidden = !extras.length;
+  $("aux-components").replaceChildren(...extras.map(componentButton));
+  if (focusedComponent) {
+    Array.from(document.querySelectorAll(".component"))
+      .find(button => button.dataset.component === focusedComponent)?.focus({preventScroll:true});
+  }
+  const open = components.find(g => g.id === selected);
+  if (open) componentDetail(open, false);
+  else $("detail").hidden = true;
+  $("coverage").textContent = `${components.length} components · ${components.filter(representative).length} reporting`;
+  const stamp = new Date(sample.captured_at);
+  $("timestamp").textContent = Number.isFinite(stamp.valueOf()) ? "Sample " + stamp.toLocaleString() : "Waiting for telemetry";
+  draw();
+}
+
+async function get(path) {
+  const response = await fetch(path, {headers:{"X-HomeMon-Dashboard":"1"}, cache:"no-store"});
+  if (!response.ok) throw Error(response.status);
+  return response.json();
+}
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  try {
+    const devices = await get("/data/devices");
+    const before = deviceMenu.value;
+    const currentOptions = Array.from(deviceMenu.options,o => [o.value,o.text]);
+    const nextOptions = devices.map(d => [d.id,d.name]);
+    if (JSON.stringify(currentOptions) !== JSON.stringify(nextOptions)) {
+      deviceMenu.replaceChildren(...nextOptions.map(([id,name]) => option(id,name)));
+      if (devices.some(d => d.id === before)) deviceMenu.value = before;
+    }
+    const device = devices.find(d => d.id === deviceMenu.value);
+    const changed = device?.id !== latest?.id;
+    if (changed) selected = "";
+    if (historyDevice !== device?.id) history = [];
+    render(device);
+    $("connection").textContent = device?.revoked ? "Revoked" : device?.stale ? "Device stale" : "Connected";
+    $("connection").className = "badge " + (device?.stale || device?.revoked ? "warn" : "live");
+    if (device) {
+      const points = await get(`/data/devices/${encodeURIComponent(device.id)}/history`);
+      if (device.id === deviceMenu.value) {history = points; historyDevice = device.id; draw();}
+    }
+  } catch {
+    $("connection").textContent = "Connection unavailable";
+    $("connection").className = "badge warn";
+    if (!latest) $("host-description").textContent = "HomeMon API unavailable. Check the local service.";
+  } finally {busy = false;}
+}
+deviceMenu.addEventListener("change", refresh);
+metricMenu.addEventListener("change", draw);
+$("close-detail").addEventListener("click", () => {
+  const active = Array.from(document.querySelectorAll(".component")).find(button => button.dataset.component === selected);
+  selected = ""; $("detail").hidden = true;
+  if (active) {active.setAttribute("aria-pressed","false"); active.focus();}
+});
+new ResizeObserver(draw).observe(chart);
+refresh();
+setInterval(refresh,5000);

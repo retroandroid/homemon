@@ -1,5 +1,6 @@
 """Read-only Linux collectors. Optional adapters implement Collector without privileges."""
 
+import math
 import platform
 import re
 import shutil
@@ -35,8 +36,15 @@ def sensors(root: Path) -> dict[str, Reading]:
             ("power*_average", "W", 1000000),
             ("power*_input", "W", 1000000),
             ("freq*_input", "MHz", 1000000),
+            ("in*_input", "V", 1000),
+            ("curr*_input", "A", 1000),
+            ("energy*_input", "J", 1000000),
+            ("humidity*_input", "% RH", 1000),
+            ("pwm[0-9]*", "% duty", 2.55),
         ]:
             for path in sorted(hw.glob(pattern)):
+                if pattern.startswith("pwm") and not re.fullmatch(r"pwm\d+", path.name):
+                    continue
                 raw = read(path)
                 if raw is None:
                     continue
@@ -53,11 +61,41 @@ def sensors(root: Path) -> dict[str, Reading]:
                     value = float(raw) / scale
                 except ValueError:
                     continue
+                if not math.isfinite(value):
+                    continue
                 result[f"sensor.{driver}.{hw.name}.{label}.{path.stem}"] = Reading(
                     value=value,
                     unit=unit,
                     source=str(path),
                     scope="component; sensor label from kernel",
+                )
+    for zone in sorted((root / "class/thermal").glob("thermal_zone*")):
+        label = read(zone / "type") or zone.name
+        raw_value = read(zone / "temp")
+        if raw_value is not None and re.fullmatch(r"-?\d+", raw_value):
+            result[f"sensor.thermal.{zone.name}.{label}.temp_input"] = Reading(
+                value=int(raw_value) / 1000,
+                unit="°C",
+                source=str(zone / "temp"),
+                scope="kernel thermal zone",
+            )
+    for supply in sorted((root / "class/power_supply").glob("*")):
+        kind = read(supply / "type") or "Unknown"
+        for name, unit, scale in [
+            ("voltage_now", "V", 1000000),
+            ("current_now", "A", 1000000),
+            ("power_now", "W", 1000000),
+            ("temp", "°C", 10),
+            ("capacity", "%", 1),
+        ]:
+            path = supply / name
+            raw_value = read(path)
+            if raw_value is not None and re.fullmatch(r"-?\d+", raw_value):
+                result[f"supply.{supply.name}.{name}"] = Reading(
+                    value=int(raw_value) / scale,
+                    unit=unit,
+                    source=str(path),
+                    scope=f"{kind} power supply entry reported by Linux",
                 )
     return result
 
@@ -93,8 +131,10 @@ class LinuxCollector:
         self.proc_root = proc_root
         self.previous: dict[str, tuple[int, int, float, str]] = {}
         self.vms = VirtualBox()
+        self.disk_previous: dict[str, tuple[int, int, float]] = {}
         self.previous_energy: dict[str, tuple[float, float, str]] = {}
         psutil.cpu_percent(interval=None)  # prime delta measurement
+        psutil.cpu_percent(interval=None, percpu=True)
 
     def collect(self) -> Sample:
         now = time.monotonic()
@@ -133,6 +173,13 @@ class LinuxCollector:
             reason=None if freq else "Kernel exposes no cpufreq reading",
         )
         readings.update(sensors(self.sys_root))
+        for core, load in enumerate(psutil.cpu_percent(percpu=True)):
+            readings[f"cpu.logical{core}.utilization"] = Reading(
+                value=load,
+                unit="%",
+                source="proc/stat",
+                scope="logical CPU",
+            )
         for domain in sorted((self.sys_root / "class/powercap").glob("intel-rapl:*")):
             domain_name = read(domain / "name") or domain.name
             if not domain_name.startswith("package-"):
@@ -175,6 +222,25 @@ class LinuxCollector:
             "ram_bytes": str(memory.total),
             "root_storage_bytes": str(disk.total),
         }
+        dmi = self.sys_root / "class/dmi/id"
+        board = " ".join(
+            part
+            for field in ("board_vendor", "board_name")
+            if (part := read(dmi / field))
+        )
+        if board:
+            specs["motherboard"] = board
+        for hw in sorted((self.sys_root / "class/hwmon").glob("hwmon*")):
+            driver = read(hw / "name")
+            if driver:
+                node = (hw / "device").resolve()
+                cards = sorted(node.glob("drm/card[0-9]*"))
+                if cards:
+                    specs[f"sensor.{driver}.{hw.name}"] = cards[0].name
+                elif driver == "nvme":
+                    namespaces = sorted(node.glob("nvme*n[0-9]*"))
+                    if namespaces:
+                        specs[f"sensor.{driver}.{hw.name}"] = namespaces[0].name
         cpuinfo = read(self.proc_root / "cpuinfo") or ""
         specs["cpu"] = next(
             (
@@ -235,12 +301,42 @@ class LinuxCollector:
                 source="sysfs",
                 reason="No accessible AMD GPU; NVIDIA/Windows adapters not implemented",
             )
+        disk_stats = psutil.disk_io_counters(perdisk=True, nowrap=False) or {}
+        current_disks = {}
         for block in sorted((self.sys_root / "block").glob("*")):
-            if block.name.startswith(("loop", "ram")):
+            if block.name.startswith(("loop", "ram", "zram")):
                 continue
             specs[f"storage.{block.name}"] = (
                 f"model={read(block / 'device/model') or 'unavailable'}; sectors_512B={read(block / 'size') or 'unavailable'}"
             )
+            disk_counters = disk_stats.get(block.name)
+            disk_prior = self.disk_previous.get(block.name)
+            if disk_counters is None:
+                continue
+            current_disks[block.name] = (
+                disk_counters.read_bytes,
+                disk_counters.write_bytes,
+                now,
+            )
+            for index, (direction, count) in enumerate(
+                (
+                    ("read", disk_counters.read_bytes),
+                    ("write", disk_counters.write_bytes),
+                )
+            ):
+                disk_rate = None
+                if disk_prior and now > disk_prior[2] and count >= disk_prior[index]:
+                    disk_rate = (count - disk_prior[index]) / (now - disk_prior[2])
+                readings[f"storage.{block.name}.{direction}_bytes_s"] = Reading(
+                    value=disk_rate,
+                    unit="B/s",
+                    source="proc/diskstats",
+                    scope="block device",
+                    reason="Waiting for a second valid sample"
+                    if disk_rate is None
+                    else None,
+                )
+        self.disk_previous = current_disks
         if not any(
             key.startswith("sensor.coretemp.") or key.startswith("sensor.k10temp.")
             for key in readings

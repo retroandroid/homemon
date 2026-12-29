@@ -15,6 +15,7 @@ def main() -> None:
         "command",
         choices=[
             "dashboard",
+            "web",
             "demo",
             "agent",
             "enroll-device",
@@ -58,6 +59,17 @@ def main() -> None:
 
         logging.getLogger("httpx").setLevel(logging.WARNING)
         Dashboard(args.url, args.token, args.command == "demo").run()
+    elif args.command == "web":
+        import uvicorn
+
+        from homemon.web.app import create_app
+
+        uvicorn.run(
+            create_app(args.url, args.token),
+            host="127.0.0.1",
+            port=8170,
+            access_log=False,
+        )
     elif args.command == "agent":
         token = os.environ.get("HOMEMON_DEVICE_TOKEN", "")
         if not token or not args.device_id:

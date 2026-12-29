@@ -57,3 +57,11 @@ For a host-run API, load your `.env`, run `docker compose -f compose.yaml -f com
 [Milestones and exact runnable commands](docs/status.md) distinguish implementation, local evidence and blocked external checks. [Architecture](docs/architecture.md), [configuration and API](docs/reference.md), [sensor support](docs/sensors.md), [security](docs/security.md), [deployment](docs/deployment.md), [CI/CD](docs/cicd.md), and [operations](docs/operations.md) cover the rest of the project.
 
 This is an initial implementation, not a claim of production certification. Container execution, home-server deployment, backup restoration through Compose, and remote pipelines require validation on configured infrastructure before relying on the service.
+
+For a local browser view, run `make web` and open
+[HomeMon in your browser](http://127.0.0.1:8170/). The browser service binds to
+loopback and uses the administrator credential from `.env` to fetch only
+inventory and history. The browser never receives the API credential. Use
+this local service on a trusted workstation where local users are allowed
+to see the host telemetry. The SSH terminal dashboard remains available
+with `make dashboard`.
