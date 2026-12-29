@@ -1,21 +1,60 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HomeMon · Hardware overview</title>
-<link rel="stylesheet" href="/assets/dashboard.css">
-<script defer src="/assets/dashboard.js"></script>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>HomeMon — Hardware</title>
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <script defer src="/assets/dashboard.js"></script>
 </head>
 <body>
-<header class="topbar"><div class="shell top"><a class="brand" href="/"><span class="mark" aria-hidden="true">⌁</span> HomeMon</a><span id="connection" class="badge" role="status">Connecting</span></div></header>
-<main class="shell">
-<section class="intro"><div><p class="eyebrow">HARDWARE MONITOR</p><h1 id="host-title">Host overview</h1><p id="host-description" class="muted">Loading your enrolled devices…</p></div><label class="control">Device<select id="device" aria-label="Device"></select></label></section>
-<section class="metrics" id="metrics" aria-label="Current resource readings"></section>
-<section class="panel trend"><div class="panel-head"><div><h2>Trends</h2><p id="chart-status" class="muted">Recent readings</p></div><label class="control">Reading<select id="metric" aria-label="Trend reading"></select></label></div><div class="plot"><canvas id="chart" aria-label="Recent readings chart" role="img"></canvas></div></section>
-<section class="hardware"><div class="panel-head"><div><h2>Components</h2><p id="coverage" class="muted">Select a component to inspect its readings.</p></div></div><div id="components" class="components"></div><details id="auxiliary"><summary>Auxiliary sensors and virtual interfaces</summary><div id="aux-components" class="components"></div></details></section>
-<section class="panel detail" id="detail" hidden tabindex="-1"><div class="panel-head"><div><p class="eyebrow" id="detail-category"></p><h2 id="detail-title"></h2><p id="detail-description" class="muted"></p></div><button id="close-detail" type="button" class="plain" aria-label="Close component details">Close</button></div><div id="readings"></div></section>
-<footer><span>HomeMon</span><span id="timestamp">Waiting for telemetry</span></footer>
-</main>
-<template id="metric-template"><article class="metric-card"><span class="metric-label"></span><strong class="metric-value"></strong><span class="metric-note"></span></article></template>
-<template id="component-template"><button type="button" class="component"><span class="component-top"><span class="component-icon"></span><span class="component-status"></span></span><strong class="component-title"></strong><span class="component-description"></span><span class="component-bottom"><span class="component-reading"></span><span aria-hidden="true">↗</span></span></button></template>
+  <header class="topbar">
+    <div class="shell top">
+      <a class="brand" href="/">HomeMon<span aria-hidden="true">.</span></a>
+      <span id="connection" class="badge" role="status">Connecting</span>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="intro">
+      <div><h1 id="host-title">Hardware</h1><p id="host-description" class="muted">Loading devices…</p></div>
+      <label class="control">Device<select id="device"></select></label>
+    </section>
+    <section class="metrics" id="metrics" aria-label="Current resource readings"></section>
+    <div class="workspace">
+      <section class="hardware" aria-labelledby="hardware-title">
+        <div class="panel-head"><h2 id="hardware-title">Components</h2></div>
+        <p id="coverage" class="muted">Waiting for telemetry</p>
+        <div id="components" class="components"></div>
+        <details id="auxiliary">
+          <summary>Auxiliary sensors and interfaces</summary>
+          <div id="aux-components" class="components"></div>
+        </details>
+      </section>
+      <section class="trend" aria-labelledby="trend-title">
+        <div class="panel-head">
+          <div><h2 id="trend-title">History</h2><p id="chart-status" class="muted">Waiting for samples</p></div>
+          <label class="control">Reading<select id="metric"></select></label>
+        </div>
+        <div class="plot"><canvas id="chart" aria-label="Recent readings chart" role="img"></canvas></div>
+      </section>
+      <section class="detail" id="detail" hidden tabindex="-1">
+        <div class="panel-head">
+          <div><h2 id="detail-title"></h2><p id="detail-description" class="muted"></p></div>
+          <button id="close-detail" type="button" class="plain" aria-label="Close component details">Close</button>
+        </div>
+        <div id="readings"></div>
+      </section>
+    </div>
+    <footer id="timestamp">Waiting for telemetry</footer>
+  </main>
+  <template id="metric-template">
+    <article class="metric-card"><span class="metric-label"></span><strong class="metric-value"></strong><span class="metric-note"></span></article>
+  </template>
+  <template id="component-template">
+    <button type="button" class="component">
+      <span class="component-name"><strong class="component-title"></strong><span class="component-description"></span></span>
+      <span class="component-data"><span class="component-reading"></span><span class="component-status"></span></span>
+    </button>
+  </template>
 </body>
 </html>

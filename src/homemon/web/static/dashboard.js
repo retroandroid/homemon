@@ -9,6 +9,8 @@ let history = [];
 let historyDevice = "";
 let busy = false;
 let labels = new Map();
+let animationFrame = 0;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 function format(value, unit) {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
@@ -164,30 +166,50 @@ function overview(sample) {
     ["Motherboard", board, board ? "System sensor" : "Temperature unavailable"],
     ["Memory", memory, "System RAM used"],
   ];
-  $("metrics").replaceChildren(...items.map(([label, reading, note]) => {
-    const node = $("metric-template").content.cloneNode(true);
+  const strip = $("metrics");
+  if (!strip.childElementCount) {
+    strip.replaceChildren(...items.map(() => $("metric-template").content.cloneNode(true)));
+  }
+  items.forEach(([label, reading, note], i) => {
+    const node = strip.children[i];
+    const output = node.querySelector(".metric-value");
+    const next = format(reading?.value, reading?.unit);
     node.querySelector(".metric-label").textContent = label;
-    node.querySelector(".metric-value").textContent = format(reading?.value, reading?.unit);
     node.querySelector(".metric-note").textContent = note;
-    return node;
-  }));
+    if (output.textContent !== next) {
+      output.textContent = next;
+      output.classList.remove("changed");
+      if (!reducedMotion.matches) {
+        // Restart the animation only when the displayed reading changes.
+        void output.offsetWidth;
+        output.classList.add("changed");
+      }
+    }
+  });
 }
 
 function componentDetail(component, focus) {
   selected = component.id;
   $("detail").hidden = false;
-  $("detail-category").textContent = component.icon;
   $("detail-title").textContent = component.title;
   $("detail-description").textContent = component.description || component.note;
   if (!focus && $("readings").contains(document.activeElement)) return;
-  const rows = component.readings.map(r => {
+  const ordered = component.readings.toSorted((a, b) => {
+    const priority = r => r.unit === "°C" ? (/package id|hotspot|system temperature/i.test(r.label) ? 0 : 1) : 2;
+    return priority(a) - priority(b);
+  });
+  const rows = ordered.map(r => {
     const row = document.createElement("div"); row.className = "reading-row";
     const left = document.createElement("div");
     const label = document.createElement(r.key && labels.has(r.key) ? "button" : "span");
     label.textContent = r.label;
     if (label.tagName === "BUTTON") {
       label.className = "reading-button";
-      label.addEventListener("click", () => { metricMenu.value = r.key; draw(); $("chart").scrollIntoView({block:"nearest"}); });
+      label.addEventListener("click", () => {
+        metricMenu.value = r.key;
+        animateChart("reveal");
+        $("chart").scrollIntoView({block:"nearest"});
+      });
     }
     const source = document.createElement("small"); source.className = "reading-source";
     source.textContent = r.value == null ? (r.reason || "Unavailable") : (r.scope || r.source || "");
@@ -203,7 +225,21 @@ function componentDetail(component, focus) {
   }
   $("readings").replaceChildren(...rows);
   for (const button of document.querySelectorAll(".component")) button.setAttribute("aria-pressed", String(button.dataset.component === selected));
-  if (focus) { $("detail").focus({preventScroll:true}); $("detail").scrollIntoView({block:"nearest"}); }
+  if (focus) {
+    const current = representative(component);
+    if (current?.key && labels.has(current.key) && current.key !== metricMenu.value) {
+      metricMenu.value = current.key;
+      animateChart("reveal");
+    }
+    const inspector = $("detail");
+    inspector.classList.remove("enter");
+    void inspector.offsetWidth;
+    inspector.classList.add("enter");
+    if (matchMedia("(max-width: 780px)").matches) {
+      inspector.focus({preventScroll:true});
+      inspector.scrollIntoView({block:"nearest"});
+    }
+  }
 }
 
 const option = (value, label) => new Option(label, value);
@@ -215,6 +251,25 @@ function readingAt(sample, key) {
   return sample.readings?.[key]?.value ?? null;
 }
 function draw() {
+  cancelAnimationFrame(animationFrame);
+  paintChart();
+}
+
+function animateChart(mode) {
+  cancelAnimationFrame(animationFrame);
+  if (reducedMotion.matches) { paintChart(); return; }
+  let start;
+  function frame(now) {
+    start ??= now;
+    const phase = Math.min(1, (now-start)/320);
+    const eased = 1 - (1-phase)**3;
+    paintChart(mode === "reveal" ? eased : 1, mode === "pulse" ? phase : 1);
+    if (phase < 1) animationFrame = requestAnimationFrame(frame);
+  }
+  animationFrame = requestAnimationFrame(frame);
+}
+
+function paintChart(reveal = 1, pulse = 1) {
   const width = chart.clientWidth, height = chart.clientHeight;
   if (!width || !height) return;
   const ratio = window.devicePixelRatio || 1;
@@ -226,7 +281,7 @@ function draw() {
   const measured = data.filter(Number.isFinite);
   if (!measured.length) {
     $("chart-status").textContent = "No history for this reading yet";
-    ctx.fillStyle = "#a4b4c8"; ctx.font = "13px system-ui";
+    ctx.fillStyle = "#5c5c5a"; ctx.font = "13px system-ui";
     ctx.fillText("Waiting for samples", 12, 28);
     return;
   }
@@ -234,11 +289,11 @@ function draw() {
   const min = Math.min(...measured), max = Math.max(...measured);
   const low = descriptor?.unit === "%" ? 0 : min - Math.max((max-min)*.1, .5);
   const high = descriptor?.unit === "%" ? Math.max(100,max) : max + Math.max((max-min)*.1,.5);
-  const left = 71, top = 9, bottom = height - 22, right = width - 8;
+  const left = 69, top = 10, bottom = height - 23, right = width - 10;
   for (let i=0; i<4; i++) {
     const y = top + (bottom-top)*i/3;
-    ctx.strokeStyle="#27354a";ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
-    ctx.fillStyle="#a4b4c8";ctx.font="11px system-ui";
+    ctx.strokeStyle="#d9d5cb";ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
+    ctx.fillStyle="#5c5c5a";ctx.font="11px monospace";
     ctx.fillText(format(high-(high-low)*i/3,descriptor?.unit || ""),1,y+5,left-4);
   }
   function timeLabel(value) {
@@ -249,8 +304,11 @@ function draw() {
   const first = captures[0], last = captures.at(-1);
   ctx.fillText(timeLabel(history[0]?.captured_at),left,bottom+17);
   ctx.textAlign="right";ctx.fillText(timeLabel(history.at(-1)?.captured_at),right,bottom+17);
-  ctx.strokeStyle="#63e2b9";ctx.fillStyle="#63e2b9";ctx.lineWidth=2;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(left-4,top-8,(right-left+12)*reveal,bottom-top+16); ctx.clip();
+  ctx.strokeStyle="#243bab";ctx.fillStyle="#243bab";ctx.lineWidth=2;
   let previous=null;
+  let endpoint=null;
   data.forEach((v,i) => {
     if (!Number.isFinite(v)) { previous=null; return; }
     const fraction = last > first && Number.isFinite(captures[i]) ? (captures[i]-first)/(last-first) : i/Math.max(1,data.length-1);
@@ -261,10 +319,20 @@ function draw() {
       ctx.beginPath();ctx.arc(...point,2.4,0,Math.PI*2);ctx.fill();
     }
     previous=point;
+    endpoint=point;
   });
+  if (endpoint) {
+    if (pulse < 1) {
+      ctx.globalAlpha = (1-pulse)*.28;
+      ctx.beginPath();ctx.arc(...endpoint,4+6*pulse,0,Math.PI*2);ctx.fill();
+      ctx.globalAlpha=1;
+    }
+    ctx.beginPath();ctx.arc(...endpoint,3.3,0,Math.PI*2);ctx.fill();
+  }
+  ctx.restore();
 }
 
-function render(device) {
+function render(device, selectFirst = false) {
   latest = device;
   const sample = device?.latest || {};
   $("host-title").textContent = device?.name || "No enrolled devices";
@@ -272,6 +340,7 @@ function render(device) {
   $("host-description").textContent = [hostSpecs.cpu, hostSpecs.motherboard].filter(Boolean).join("  ·  ") || (device ? "Waiting for hardware readings" : "Enroll a host to see live readings.");
   overview(sample);
   const components = device ? groups(sample) : [];
+  if (selectFirst && components.length) selected = components[0].id;
   labels = new Map(components.flatMap(g => g.readings.filter(r => r.key && r.value != null).map(r => [r.key, {...r, label: g.title + " · " + r.label}])));
   const oldMetric = metricMenu.value;
   const options = Array.from(labels, ([key, r]) => option(key, r.label));
@@ -288,7 +357,6 @@ function render(device) {
     const measured = g.readings.filter(r => Number.isFinite(r.value)).length, key = representative(g);
     button.dataset.component = g.id;
     button.setAttribute("aria-pressed",String(g.id === selected));
-    button.querySelector(".component-icon").textContent = g.icon;
     button.querySelector(".component-title").textContent = g.title;
     button.querySelector(".component-description").textContent = g.description || g.note;
     button.querySelector(".component-status").textContent = measured ? `${measured} ${measured === 1 ? "reading" : "readings"}` : "Unavailable";
@@ -312,7 +380,6 @@ function render(device) {
   $("coverage").textContent = `${components.length} components · ${components.filter(representative).length} reporting`;
   const stamp = new Date(sample.captured_at);
   $("timestamp").textContent = Number.isFinite(stamp.valueOf()) ? "Sample " + stamp.toLocaleString() : "Waiting for telemetry";
-  draw();
 }
 
 async function get(path) {
@@ -334,14 +401,34 @@ async function refresh() {
     }
     const device = devices.find(d => d.id === deviceMenu.value);
     const changed = device?.id !== latest?.id;
-    if (changed) selected = "";
+    if (changed) {
+      selected = "";
+      draw();
+    }
     if (historyDevice !== device?.id) history = [];
-    render(device);
-    $("connection").textContent = device?.revoked ? "Revoked" : device?.stale ? "Device stale" : "Connected";
-    $("connection").className = "badge " + (device?.stale || device?.revoked ? "warn" : "live");
+    render(device, changed);
+    const connection = $("connection");
+    connection.textContent = device?.revoked ? "Revoked" : device?.stale ? "Device stale" : "Connected";
+    const style = "badge " + (device?.stale || device?.revoked ? "warn" : "live");
+    if (connection.className !== style) connection.className = style;
     if (device) {
       const points = await get(`/data/devices/${encodeURIComponent(device.id)}/history`);
-      if (device.id === deviceMenu.value) {history = points; historyDevice = device.id; draw();}
+      if (device.id === deviceMenu.value) {
+        const hadHistory = history.length > 0;
+        const newSample = points.at(-1)?.captured_at !== history.at(-1)?.captured_at;
+        history = points;
+        historyDevice = device.id;
+        if (!hadHistory) animateChart("reveal");
+        else if (newSample) {
+          animateChart("pulse");
+          if (!reducedMotion.matches && connection.classList.contains("live")) {
+            connection.classList.remove("fresh");
+            void connection.offsetWidth;
+            connection.classList.add("fresh");
+          }
+        }
+        else draw();
+      }
     }
   } catch {
     $("connection").textContent = "Connection unavailable";
@@ -350,7 +437,7 @@ async function refresh() {
   } finally {busy = false;}
 }
 deviceMenu.addEventListener("change", refresh);
-metricMenu.addEventListener("change", draw);
+metricMenu.addEventListener("change", () => animateChart("reveal"));
 $("close-detail").addEventListener("click", () => {
   const active = Array.from(document.querySelectorAll(".component")).find(button => button.dataset.component === selected);
   selected = ""; $("detail").hidden = true;
