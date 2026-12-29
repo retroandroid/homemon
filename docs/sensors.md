@@ -36,7 +36,9 @@ readable. Image size covers the attached images and can exclude snapshot parents
 and saved-state files. For running VMs the agent uses the matching Linux VM
 process for CPU, resident RAM and disk I/O. CPU at 100% represents one host core.
 Those counters include hypervisor overhead and host caching effects. Adapter
-rates appear when exposed by the existing VirtualBox metrics collector.
+rates appear when VirtualBox exposes public adapter byte counters. The agent
+avoids the legacy performance metrics query because it crashed VBoxSVC 7.2.24
+during an isolated test on CachyOS.
 Guest filesystem usage and guest OS memory utilization require an agent inside
 the VM. Live readings for stopped guests and inaccessible counters show as
 unavailable.

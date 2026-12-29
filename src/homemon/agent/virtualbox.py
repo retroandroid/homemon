@@ -225,27 +225,15 @@ class VirtualBox:
                             public_keys.update(rates)
                     except (OSError, subprocess.SubprocessError, psutil.Error):
                         pass
-                if state == "running" and not {"rx", "tx"}.issubset(values):
-                    try:
-                        rates_text = query(
-                            "metrics", "query", uid, "Net/Rate/Rx,Net/Rate/Tx"
-                        )
-                        for direction, number in re.findall(
-                            r"Net/Rate/(Rx|Tx)\s+([0-9]+(?:\.[0-9]+)?)\s+B/s\b",
-                            rates_text,
-                        ):
-                            values.setdefault(direction.lower(), float(number))
-                    except (OSError, subprocess.SubprocessError):
-                        pass
             for key, unit in fields.items():
                 why = reason
                 source = "Linux process counters"
                 scope = "VM process on host"
                 if key in ("rx", "tx"):
-                    source = "VBoxManage metrics query"
+                    source = "VBoxManage debugvm public byte counters"
                     scope = "VM virtual adapters"
                     if state == "running":
-                        why = "No enabled VirtualBox network rate in B/s"
+                        why = "Waiting for two adapter samples, or VirtualBox counters unavailable/reset"
                 if key in ("vcpus", "ram", "vram", "capacity", "allocated"):
                     source = "VBoxManage"
                     scope = "VM configuration and accessible attached disk images"

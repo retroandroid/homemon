@@ -21,7 +21,7 @@ def test_vm_resources_are_attributed_and_deltas_reset(monkeypatch):
             return "Capacity: 8192 MBytes\nSize on disk: 1200 MBytes"
         if command == "debugvm":
             raise subprocess.CalledProcessError(1, "VBoxManage")
-        return "Guest with spaces Net/Rate/Rx 400 B/s"
+        raise AssertionError(f"Unexpected VirtualBox command: {command}")
 
     host_processes = {}
     for uid, memory, cpu_delta in [(FIRST, 400, 2), (SECOND, 800, 1)]:
@@ -58,7 +58,7 @@ def test_vm_resources_are_attributed_and_deltas_reset(monkeypatch):
     assert value(FIRST, "rss") == 400
     assert value(SECOND, "rss") == 800
     assert value(FIRST, "read") == 200
-    assert value(FIRST, "rx") == 400
+    assert value(FIRST, "rx") is None
     assert value(FIRST, "tx") is None
     running[SECOND] = False
     host_processes.pop(SECOND)
@@ -93,3 +93,49 @@ def test_public_device_counters_are_differenced_independently():
     assert not virtualbox.public_rates(
         {adapter: 100}, {adapter: 900, "/Public/NetAdapter/1/BytesReceived": 400}, 2
     )
+
+
+def test_public_statistics_are_used_for_network_and_disk(monkeypatch):
+    monkeypatch.setenv("HOMEMON_VBOX_IDS", FIRST)
+    proc = Mock()
+    proc.create_time.return_value = 100
+    proc.memory_info.return_value = SimpleNamespace(rss=512 * 1048576)
+    proc.cpu_times.return_value = SimpleNamespace(user=5, system=1)
+    proc.io_counters.side_effect = virtualbox.psutil.AccessDenied()
+    monkeypatch.setattr(virtualbox, "processes", lambda _: {FIRST: proc})
+    stamps = iter((10, 10, 12, 12))
+    monkeypatch.setattr(
+        virtualbox, "time", SimpleNamespace(monotonic=lambda: next(stamps))
+    )
+    samples = iter((0, 1))
+
+    def query(command, uid, *args):
+        assert uid == FIRST
+        if command == "showvminfo":
+            return 'name="Guest"\nVMState="running"'
+        assert command == "debugvm"
+        assert args == ("statistics", "--pattern", "/Public/*")
+        n = next(samples)
+        return "\n".join(
+            f"{path} {1000 + n * delta} bytes"
+            for path, delta in [
+                ("/Public/Storage/AHCI0/Port0/BytesRead", 400),
+                ("/Public/Storage/AHCI0/Port0/BytesWritten", 600),
+                ("/Public/NetAdapter/0/BytesReceived", 800),
+                ("/Public/NetAdapter/0/BytesTransmitted", 1000),
+            ]
+        )
+
+    monkeypatch.setattr(virtualbox, "query", query)
+    collector = virtualbox.VirtualBox()
+    specs, readings = {}, {}
+    collector.collect(specs, readings)
+    prefix = f"vm.{FIRST}."
+    for key in ("read", "write", "rx", "tx"):
+        assert readings[prefix + key].value is None
+    collector.collect(specs, readings)
+    for key, expected in {"read": 200, "write": 300, "rx": 400, "tx": 500}.items():
+        assert readings[prefix + key].value == expected
+        assert (
+            readings[prefix + key].source == "VBoxManage debugvm public byte counters"
+        )
