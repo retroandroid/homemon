@@ -139,3 +139,19 @@ footer { border-top: 1px solid var(--rule); margin-top: 24px; padding: 12px 0 25
 #setup input, #setup textarea { width: 100%; padding: 8px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); font: inherit; }
 #setup button[type=submit], #copy-command { margin-top: 12px; }
 #setup pre { padding: 12px; background: var(--paper); }
+#first-role, #discovery {
+  width: min(520px, calc(100% - 28px));
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 20px;
+}
+#first-role::backdrop, #discovery::backdrop { background: #11182788; }
+#first-role p, #discovery p, #discovery .control, #discovery #scan,
+#request-pairing button, #pair-result .control { margin-top: 12px; }
+#first-role button { margin: 12px 12px 0 0; }
+#discovery input, #request-pairing input, #pair-result input {
+  width: 100%; padding: 8px; border: 1px solid var(--rule);
+  background: var(--paper); color: var(--ink); font: inherit;
+}
+#discovered > div { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--rule); }

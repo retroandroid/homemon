@@ -8,6 +8,7 @@ services:
     command: [homemon, web, --bind, '0.0.0.0']
     network_mode: service:api
     environment:
+      HOMEMON_PAIR_URL: ${HOMEMON_PAIR_URL:-}
       HOMEMON_URL: http://127.0.0.1:8000
       HOMEMON_ADMIN_TOKEN: ${HOMEMON_ADMIN_TOKEN:?Set HOMEMON_ADMIN_TOKEN}
     depends_on:
@@ -29,3 +30,6 @@ services:
       options:
         max-size: 10m
         max-file: '3'
+  ingress:
+    volumes:
+      - ./infra/Caddyfile.quickstart:/etc/caddy/Caddyfile:ro

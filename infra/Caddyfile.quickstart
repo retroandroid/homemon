@@ -1,0 +1,32 @@
+{
+    auto_https disable_redirects
+    servers {
+        protocols h1 h2
+        max_header_size 16KB
+        timeouts {
+            read_header 5s
+            read_body 15s
+            write 30s
+            idle 20s
+        }
+    }
+}
+https://{$HOMEMON_TLS_HOST:localhost} {
+    tls internal
+    request_body {
+        max_size 1MiB
+    }
+    @pairing {
+        path /pair /pair/request /pair/status/* /assets/pair.js /assets/dashboard.css
+    }
+    reverse_proxy @pairing api:8170 {
+        header_up Host localhost
+    }
+    @nonPairing not path /pair /pair/request /pair/status/* /assets/pair.js /assets/dashboard.css
+    reverse_proxy @nonPairing api:8000 {
+        transport http {
+            dial_timeout 3s
+            response_header_timeout 20s
+        }
+    }
+}

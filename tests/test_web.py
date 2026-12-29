@@ -75,3 +75,24 @@ def test_web_index_and_proxy_boundary(monkeypatch):
         assert created.json() == {"id": "fixture", "token": "device-only"}
         assert created.headers["cache-control"] == "no-store"
         assert calls[-1] == ("http://127.0.0.1:8000/v1/devices", body)
+
+        paired = c.post("/pair/request", headers=browser, json=body).json()
+        key = paired["id"]
+        assert c.get("/data/pairings", headers=browser).json() == [
+            {"id": key, "name": "Laptop"}
+        ]
+        url = f"/pair/status/{key}"
+        assert c.post(url, headers=browser).status_code == 404
+        assert (
+            c.post(f"/data/pairings/{key}/approve", headers=browser).status_code == 401
+        )
+        approved = c.post(f"/data/pairings/{key}/approve", headers=admin)
+        assert approved.json() == {"status": "approved"}
+        assert c.get("/data/pairings", headers=browser).json() == []
+        sender = {**browser, "Authorization": "Bearer " + paired["ticket"]}
+        assert c.post(url, headers=sender).json() == {
+            "status": "approved",
+            "id": "fixture",
+            "token": "device-only",
+        }
+        assert c.post(url, headers=sender).status_code == 404

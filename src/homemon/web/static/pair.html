@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect a device · HomeMon</title>
+<link rel="stylesheet" href="/assets/dashboard.css">
+<script defer src="/assets/pair.js"></script>
+</head>
+<body><main class="shell">
+<section class="intro"><h1>Connect this device</h1></section>
+<form id="request-pairing">
+<label class="control">Device name<input name="name" required maxlength="120" placeholder="My laptop"></label>
+<button type="submit">Ready to connect</button>
+</form>
+<p id="pair-status" role="status"></p>
+<section id="pair-result" hidden>
+<p>From the HomeMon checkout on this Linux device, run the command and paste the device token when prompted. With private HTTPS, save your server’s trusted CA as <code>homemon-ca.pem</code> in the checkout.</p>
+<label class="control">Join command<input readonly id="pair-command"></label>
+<label class="control">Device token<input readonly id="pair-token"></label>
+</section>
+</main></body></html>

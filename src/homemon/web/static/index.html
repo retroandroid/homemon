@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/assets/dashboard.css">
   <script defer src="/assets/dashboard.js"></script>
   <script defer src="/assets/setup.js"></script>
+  <script defer src="/assets/discovery.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -14,6 +15,7 @@
       <a class="brand" href="/">HomeMon<span aria-hidden="true">.</span></a>
       <div class="top-controls">
         <span id="connection" class="badge" role="status">Connecting</span>
+        <button type="button" id="find-devices" class="theme-button">Find devices</button>
         <button type="button" id="setup-open" class="theme-button">Setup</button>
         <button type="button" id="theme" class="theme-button" aria-pressed="false">Dark mode</button>
       </div>
@@ -62,6 +64,21 @@
     <footer id="timestamp">Waiting for telemetry</footer>
     </section>
   </main>
+  <dialog id="first-role">
+    <h2>How will you use HomeMon?</h2>
+    <p class="muted">Choose the main host to see readings, or connect a device to send them.</p>
+    <button id="choose-host" type="button">Main host</button>
+    <a class="plain" href="/pair">This device</a>
+  </dialog>
+  <dialog id="discovery">
+    <div class="panel-head"><h2>Find devices</h2><button id="discovery-close" type="button">Close</button></div>
+    <p class="muted">Open the pairing link on the laptop and select Ready to connect.</p>
+    <label class="control">Pairing link<input id="pair-url" readonly></label>
+    <label class="control">Server admin token<input id="pair-admin" type="password" autocomplete="off"></label>
+    <button id="scan" type="button">Refresh waiting devices</button>
+    <p id="discovery-status" role="status"></p>
+    <div id="discovered"></div>
+  </dialog>
   <dialog id="setup">
     <div class="panel-head"><h2>Set up HomeMon</h2><button type="button" id="setup-close" class="plain">Close</button></div>
     <label class="control">Role<select id="setup-role"><option value="server">Home server · receive and display</option><option value="device">Linux device · send readings</option></select></label>

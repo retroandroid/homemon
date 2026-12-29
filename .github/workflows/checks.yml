@@ -87,6 +87,14 @@ jobs:
           HOMEMON_DIR="$PWD" bash scripts/backup.sh
           bash scripts/verify-restore.sh backups/*.dump
           bash scripts/rollback-drill.sh homemon:ci
+          docker compose -f compose.yaml -f compose.quickstart.yaml --profile tls up -d --no-deps ingress edge
+          for attempt in {1..15}; do
+            docker compose -f compose.yaml -f compose.quickstart.yaml exec -T ingress test -s /data/caddy/pki/authorities/local/root.crt && break
+            sleep 1
+          done
+          docker compose -f compose.yaml -f compose.quickstart.yaml cp ingress:/data/caddy/pki/authorities/local/root.crt /tmp/homemon-ca.pem
+          curl --retry 10 --retry-all-errors --cacert /tmp/homemon-ca.pem -fsS https://localhost:8443/pair -o /tmp/homemon-pair.html
+          test "$(curl --cacert /tmp/homemon-ca.pem -sS -o /dev/null -w '%{http_code}' https://localhost:8443/data/pairings)" = 404
           docker save homemon:ci | gzip > image.tar.gz
       - name: Verify TCP admission limits, TLS and recovery on loopback
         run: HOMEMON_IMAGE=homemon:ci bash scripts/edge-check.sh
@@ -99,4 +107,4 @@ jobs:
           path: image.tar.gz
           retention-days: 7
       - if: always()
-        run: docker compose -f compose.yaml -f compose.quickstart.yaml down -v
+        run: docker compose -f compose.yaml -f compose.quickstart.yaml --profile tls down -v
