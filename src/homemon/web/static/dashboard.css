@@ -94,3 +94,42 @@ footer { border-top: 1px solid var(--rule); margin-top: 24px; padding: 12px 0 25
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #181a20;
+  --surface: #20232c;
+  --ink: #ebedf3;
+  --muted: #a8aebd;
+  --rule: #3b3e49;
+  --accent: #adbbff;
+  --selection: #292f48;
+  --warning: #ffb58c;
+  --online: #8ac9a3;
+}
+:root { --online: #286145; }
+.top-controls { display: flex; gap: 17px; align-items: center; }
+.theme-button { background: var(--surface); padding: 5px 9px; border: 1px solid var(--rule); border-radius: 3px; font: 11px var(--mono); }
+.theme-button:hover { border-color: var(--accent); }
+.badge.live { color: var(--online); }
+.back-link { display: inline-block; margin-top: 20px; color: var(--accent); font: 12px var(--mono); }
+.back-link:hover { text-decoration: underline; }
+#dashboard .intro { padding-top: 15px; }
+.selectors { display: flex; gap: 10px; flex-wrap: wrap; min-width: 0; }
+#device-list { border-top: 1px solid var(--ink); max-width: 880px; }
+.picker-host { border-bottom: 1px solid var(--rule); }
+.device-link, .vm-link { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 13px 10px; }
+.device-link:hover, .vm-link:hover { background: var(--selection); }
+.device-link strong, .vm-link strong { overflow-wrap: anywhere; }
+.picker-label { display: grid; gap: 3px; min-width: 0; }
+.picker-state { font: 11px var(--mono); color: var(--muted); flex-shrink: 0; }
+.picker-state.online { color: var(--online); }
+.picker-vms { margin: 0 10px 7px 22px; border-left: 1px solid var(--rule); }
+.vm-link { padding-block: 8px; font-size: .84rem; }
+.screen.arrive { animation: screen-in 250ms cubic-bezier(.2,.7,.25,1); }
+@keyframes screen-in { from { opacity: .25; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 540px) {
+  .top-controls { gap: 8px; }
+  .selectors { width: 100%; }
+  .selectors .control { flex: 1; min-width: 0; }
+  .selectors select { min-width: 0; max-width: 100%; }
+}

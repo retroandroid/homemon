@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const deviceMenu = $("device");
 const metricMenu = $("metric");
+const subjectMenu = $("subject");
 const chart = $("chart");
 let latest = null;
 let selected = "";
@@ -9,6 +10,34 @@ let history = [];
 let historyDevice = "";
 let busy = false;
 let labels = new Map();
+let inventory = [];
+let routeKey = "";
+let routeSubject = "";
+let historyRequest = 0;
+let historyPending = "";
+const themePreference = matchMedia("(prefers-color-scheme: dark)");
+
+function storedTheme() {
+  try { return localStorage.getItem("homemon-theme"); }
+  catch { return null; }
+}
+
+function applyTheme(dark) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("theme").textContent = dark ? "Light mode" : "Dark mode";
+  $("theme").setAttribute("aria-pressed", String(dark));
+}
+
+applyTheme((storedTheme() || (themePreference.matches ? "dark" : "light")) === "dark");
+$("theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  applyTheme(dark);
+  try { localStorage.setItem("homemon-theme", dark ? "dark" : "light"); } catch { /* site storage disabled */ }
+  draw();
+});
+themePreference.addEventListener("change", () => {
+  if (!storedTheme()) { applyTheme(themePreference.matches); draw(); }
+});
 let animationFrame = 0;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -152,7 +181,7 @@ function representative(component) {
   return values.find(r => /utilization|power|throughput|fan|resident ram/i.test(r.label)) || values[0];
 }
 
-function overview(sample) {
+function overview(sample, vm) {
   const find = (predicate) => Object.entries(sample.readings || {}).find(predicate)?.[1];
   const cpu = find(([key, r]) => /sensor\.(coretemp|k10temp|zenpower)\./.test(key) && /package id|tdie|tctl/i.test(key) && r.unit === "°C")
     || find(([key, r]) => /sensor\.(coretemp|k10temp|zenpower)\./.test(key) && r.unit === "°C" && r.value != null);
@@ -160,7 +189,13 @@ function overview(sample) {
     || find(([key, r]) => /sensor\.(amdgpu|nvidia)\./.test(key) && r.unit === "°C" && r.value != null);
   const board = find(([key,r]) => /sensor\.(nct\w+|it87\w*)\./.test(key) && /SYSTIN/i.test(key) && r.value != null);
   const memory = sample.readings?.["memory.utilization"];
-  const items = [
+  const vmRead = (metric) => sample.readings?.[`vm.${vm}.${metric}`];
+  const items = vm ? [
+    ["Processor", vmRead("cpu"), "CPU load · one host core = 100%"],
+    ["Resident RAM", vmRead("rss"), "Memory used by the VM process"],
+    ["Disk reads", vmRead("read"), "Read throughput"],
+    ["Adapter RX", vmRead("rx"), "Received traffic"],
+  ] : [
     ["Processor", cpu, cpu ? "CPU temperature" : "Temperature unavailable"],
     ["Graphics", gpu, gpu ? "GPU temperature" : "Temperature unavailable"],
     ["Motherboard", board, board ? "System sensor" : "Temperature unavailable"],
@@ -275,13 +310,17 @@ function paintChart(reveal = 1, pulse = 1) {
   const ratio = window.devicePixelRatio || 1;
   chart.width = Math.round(width * ratio); chart.height = Math.round(height * ratio);
   const ctx = chart.getContext("2d"); ctx.scale(ratio, ratio);
+  const css = getComputedStyle(document.documentElement);
+  const muted = css.getPropertyValue("--muted").trim();
+  const rule = css.getPropertyValue("--rule").trim();
+  const accent = css.getPropertyValue("--accent").trim();
   const key = metricMenu.value;
   const descriptor = labels.get(key);
   const data = history.map(point => readingAt(point, key));
   const measured = data.filter(Number.isFinite);
   if (!measured.length) {
     $("chart-status").textContent = "No history for this reading yet";
-    ctx.fillStyle = "#5c5c5a"; ctx.font = "13px system-ui";
+    ctx.fillStyle = muted; ctx.font = "13px system-ui";
     ctx.fillText("Waiting for samples", 12, 28);
     return;
   }
@@ -292,8 +331,8 @@ function paintChart(reveal = 1, pulse = 1) {
   const left = 69, top = 10, bottom = height - 23, right = width - 10;
   for (let i=0; i<4; i++) {
     const y = top + (bottom-top)*i/3;
-    ctx.strokeStyle="#d9d5cb";ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
-    ctx.fillStyle="#5c5c5a";ctx.font="11px monospace";
+    ctx.strokeStyle=rule;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
+    ctx.fillStyle=muted;ctx.font="11px monospace";
     ctx.fillText(format(high-(high-low)*i/3,descriptor?.unit || ""),1,y+5,left-4);
   }
   function timeLabel(value) {
@@ -306,7 +345,7 @@ function paintChart(reveal = 1, pulse = 1) {
   ctx.textAlign="right";ctx.fillText(timeLabel(history.at(-1)?.captured_at),right,bottom+17);
   ctx.save();
   ctx.beginPath(); ctx.rect(left-4,top-8,(right-left+12)*reveal,bottom-top+16); ctx.clip();
-  ctx.strokeStyle="#243bab";ctx.fillStyle="#243bab";ctx.lineWidth=2;
+  ctx.strokeStyle=accent;ctx.fillStyle=accent;ctx.lineWidth=2;
   let previous=null;
   let endpoint=null;
   data.forEach((v,i) => {
@@ -332,23 +371,27 @@ function paintChart(reveal = 1, pulse = 1) {
   ctx.restore();
 }
 
-function render(device, selectFirst = false) {
+function render(device, vm, selectFirst = false) {
   latest = device;
   const sample = device?.latest || {};
-  $("host-title").textContent = device?.name || "No enrolled devices";
   const hostSpecs = sample.specs || {};
-  $("host-description").textContent = [hostSpecs.cpu, hostSpecs.motherboard].filter(Boolean).join("  ·  ") || (device ? "Waiting for hardware readings" : "Enroll a host to see live readings.");
-  overview(sample);
-  const components = device ? groups(sample) : [];
+  const vmPrefix = vm ? `vm.${vm}.` : "";
+  $("host-title").textContent = vm ? hostSpecs[vmPrefix + "name"] || "Virtual machine" : device.name;
+  $("host-description").textContent = vm ?
+    [device.name, hostSpecs[vmPrefix + "state"], hostSpecs[vmPrefix + "os"]].filter(Boolean).join("  ·  ") :
+    [hostSpecs.cpu, hostSpecs.motherboard].filter(Boolean).join("  ·  ") || "Waiting for hardware readings";
+  overview(sample, vm);
+  const components = groups(sample).filter(group => vm ? group.id === "vm:" + vm : !group.id.startsWith("vm:"));
   if (selectFirst && components.length) selected = components[0].id;
-  labels = new Map(components.flatMap(g => g.readings.filter(r => r.key && r.value != null).map(r => [r.key, {...r, label: g.title + " · " + r.label}])));
+  labels = new Map(components.flatMap(g => g.readings.filter(r => r.key && (vm || r.value != null)).map(r => [r.key, {...r, label: vm ? r.label : g.title + " · " + r.label}])));
   const oldMetric = metricMenu.value;
   const options = Array.from(labels, ([key, r]) => option(key, r.label));
   if (JSON.stringify(options.map(o => [o.value,o.text])) !== JSON.stringify(Array.from(metricMenu.options,o => [o.value,o.text]))) {
     metricMenu.replaceChildren(...options);
     const firstTemp = Array.from(labels).find(([key,r]) => r.unit === "°C" && /package id|tctl|tdie/i.test(key))?.[0]
       || Array.from(labels).find(([,r]) => r.unit === "°C")?.[0];
-    metricMenu.value = labels.has(oldMetric) ? oldMetric : firstTemp || labels.keys().next().value || "";
+    metricMenu.value = labels.has(oldMetric) ? oldMetric :
+      (vm && labels.has(vmPrefix + "cpu") ? vmPrefix + "cpu" : firstTemp || labels.keys().next().value || "");
   }
   const auxiliary = g => /^(thermal|supply:|chip:|other|virtual-net)/.test(g.id);
   const focusedComponent = document.activeElement?.dataset?.component;
@@ -387,56 +430,172 @@ async function get(path) {
   if (!response.ok) throw Error(response.status);
   return response.json();
 }
+function virtualMachines(device) {
+  const specs = device?.latest?.specs || {};
+  return Object.entries(specs)
+    .filter(([key]) => /^vm\.[^.]+\.name$/.test(key))
+    .map(([key, name]) => ({id: key.split(".")[1], name, state: specs[key.replace(/\.name$/, ".state")] || "Unknown"}))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function hrefFor(device, vm = "") {
+  const route = new URLSearchParams({device});
+  if (vm) route.set("vm", vm);
+  return "#" + route.toString();
+}
+
+function syncOptions(menu, next, chosen) {
+  if (JSON.stringify(Array.from(menu.options, o => [o.value,o.text])) !== JSON.stringify(next)) {
+    menu.replaceChildren(...next.map(([value, label]) => option(value, label)));
+  }
+  menu.value = chosen;
+}
+
+function inventoryLink(kind, url, name, description, state) {
+  const link = document.createElement("a");
+  link.className = kind;
+  link.href = url;
+  const label = document.createElement("span");
+  label.className = "picker-label";
+  const title = document.createElement("strong");
+  title.textContent = name;
+  label.append(title);
+  if (description) {
+    const note = document.createElement("small");
+    note.className = "muted";
+    note.textContent = description;
+    label.append(note);
+  }
+  const status = document.createElement("span");
+  status.className = state === "Online" || state === "running" ? "picker-state online" : "picker-state";
+  status.textContent = state;
+  link.append(label, status);
+  return link;
+}
+
+function renderInventory() {
+  const list = $("device-list");
+  const info = inventory.map(device => [device.id, device.name, device.latest?.specs?.cpu, !!device.revoked, !!device.stale, virtualMachines(device)]);
+  const signature = JSON.stringify(info);
+  if (list.dataset.signature !== signature) {
+    const focused = list.contains(document.activeElement) ? document.activeElement.href : "";
+    list.replaceChildren(...info.map(([id, name, cpu, revoked, stale, vms]) => {
+      const row = document.createElement("article");
+      row.className = "picker-host";
+      row.append(inventoryLink("device-link", hrefFor(id), name, cpu, revoked ? "Revoked" : stale ? "Stale" : "Online"));
+      if (vms.length) {
+        const sub = document.createElement("div");
+        sub.className = "picker-vms";
+        sub.setAttribute("aria-label", "Virtual machines");
+        sub.append(...vms.map(vm => inventoryLink("vm-link", hrefFor(id, vm.id), vm.name, "", vm.state)));
+        row.append(sub);
+      }
+      return row;
+    }));
+    list.dataset.signature = signature;
+    if (focused) Array.from(list.querySelectorAll("a")).find(link => link.href === focused)?.focus();
+  }
+  $("picker-status").textContent = inventory.length ?
+    `${inventory.length} ${inventory.length === 1 ? "device" : "devices"} · ${info.reduce((count, item) => count + item[5].length, 0)} virtual machines` :
+    "No enrolled devices";
+}
+
+function enter(screen, title) {
+  for (const id of ["picker", "dashboard"]) $(id).hidden = id !== screen;
+  const panel = $(screen);
+  panel.classList.remove("arrive");
+  if (!reducedMotion.matches) {
+    void panel.offsetWidth;
+    panel.classList.add("arrive");
+  }
+  $(title).focus({preventScroll:true});
+  window.scrollTo(0, 0);
+}
+
+async function fetchHistory(deviceId) {
+  if (historyPending === deviceId) return;
+  historyPending = deviceId;
+  const request = ++historyRequest;
+  try {
+    const points = await get(`/data/devices/${encodeURIComponent(deviceId)}/history`);
+    if (request !== historyRequest || latest?.id !== deviceId) return;
+    const hadHistory = history.length > 0;
+    const newSample = points.at(-1)?.captured_at !== history.at(-1)?.captured_at;
+    history = points;
+    historyDevice = deviceId;
+    if (!hadHistory) animateChart("reveal");
+    else if (newSample) animateChart("pulse");
+    else draw();
+  } catch {
+    if (request === historyRequest) {
+      $("chart-status").textContent = "History temporarily unavailable";
+    }
+  } finally {
+    if (request === historyRequest) historyPending = "";
+  }
+}
+
+function syncRoute() {
+  const route = new URLSearchParams(location.hash.slice(1));
+  const requested = route.get("device");
+  const device = inventory.find(d => d.id === requested);
+  if (!device) {
+    renderInventory();
+    if (requested) $("picker-status").textContent = "That device is unavailable. Choose a device.";
+    if (routeKey !== "picker") enter("picker", "picker-title");
+    routeKey = "picker";
+    latest = null;
+    history = [];
+    historyDevice = "";
+    historyPending = "";
+    historyRequest++;
+    return;
+  }
+  const vms = virtualMachines(device);
+  const vm = vms.find(v => v.id === route.get("vm"))?.id || "";
+  const key = device.id + "/" + vm;
+  const changed = key !== routeKey;
+  if (changed) {
+    selected = "";
+    metricMenu.value = "";
+  }
+  routeKey = key;
+  routeSubject = vm;
+  if (historyDevice !== device.id) history = [];
+  syncOptions(deviceMenu, inventory.map(d => [d.id,d.name]), device.id);
+  syncOptions(subjectMenu, [["", "Host"], ...vms.map(v => [v.id,v.name])], vm);
+  subjectMenu.disabled = vms.length === 0;
+  $("subject").title = vms.length === 0 ? "No VM telemetry in the latest host sample" : "";
+  render(device, vm, changed);
+  if (changed) {
+    enter("dashboard", "host-title");
+    if (history.length) animateChart("reveal");
+    else draw();
+  }
+  fetchHistory(device.id);
+}
+
 async function refresh() {
   if (busy) return;
   busy = true;
   try {
-    const devices = await get("/data/devices");
-    const before = deviceMenu.value;
-    const currentOptions = Array.from(deviceMenu.options,o => [o.value,o.text]);
-    const nextOptions = devices.map(d => [d.id,d.name]);
-    if (JSON.stringify(currentOptions) !== JSON.stringify(nextOptions)) {
-      deviceMenu.replaceChildren(...nextOptions.map(([id,name]) => option(id,name)));
-      if (devices.some(d => d.id === before)) deviceMenu.value = before;
-    }
-    const device = devices.find(d => d.id === deviceMenu.value);
-    const changed = device?.id !== latest?.id;
-    if (changed) {
-      selected = "";
-      draw();
-    }
-    if (historyDevice !== device?.id) history = [];
-    render(device, changed);
+    inventory = await get("/data/devices");
+    syncRoute();
     const connection = $("connection");
-    connection.textContent = device?.revoked ? "Revoked" : device?.stale ? "Device stale" : "Connected";
-    const style = "badge " + (device?.stale || device?.revoked ? "warn" : "live");
+    connection.textContent = latest?.revoked ? "Revoked" : latest?.stale ? "Device stale" : "Connected";
+    const style = "badge " + (latest?.stale || latest?.revoked ? "warn" : "live");
     if (connection.className !== style) connection.className = style;
-    if (device) {
-      const points = await get(`/data/devices/${encodeURIComponent(device.id)}/history`);
-      if (device.id === deviceMenu.value) {
-        const hadHistory = history.length > 0;
-        const newSample = points.at(-1)?.captured_at !== history.at(-1)?.captured_at;
-        history = points;
-        historyDevice = device.id;
-        if (!hadHistory) animateChart("reveal");
-        else if (newSample) {
-          animateChart("pulse");
-          if (!reducedMotion.matches && connection.classList.contains("live")) {
-            connection.classList.remove("fresh");
-            void connection.offsetWidth;
-            connection.classList.add("fresh");
-          }
-        }
-        else draw();
-      }
-    }
   } catch {
     $("connection").textContent = "Connection unavailable";
     $("connection").className = "badge warn";
-    if (!latest) $("host-description").textContent = "HomeMon API unavailable. Check the local service.";
+    if (!latest) $("picker-status").textContent = "HomeMon API unavailable. Check the local service.";
   } finally {busy = false;}
 }
-deviceMenu.addEventListener("change", refresh);
+window.addEventListener("hashchange", syncRoute);
+deviceMenu.addEventListener("change", () => { location.hash = hrefFor(deviceMenu.value); });
+subjectMenu.addEventListener("change", () => {
+  if (subjectMenu.value !== routeSubject) location.hash = hrefFor(deviceMenu.value, subjectMenu.value);
+});
 metricMenu.addEventListener("change", () => animateChart("reveal"));
 $("close-detail").addEventListener("click", () => {
   const active = Array.from(document.querySelectorAll(".component")).find(button => button.dataset.component === selected);

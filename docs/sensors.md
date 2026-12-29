@@ -63,3 +63,13 @@ thermal zones, reported power-supply endpoints, logical CPU loads and
 per-block-device read/write rates. Board and USB power channels retain their
 source labels. They cannot identify an unlabeled VRM or measure a PSU's wall
 input. A device without readable telemetry appears as unavailable.
+
+The browser starts on a device picker. A device's available guests are listed
+below it and in the host view's **View** selector. Use the Light/Dark button
+in the header to change the theme. The browser saves that preference locally.
+
+Set `HOMEMON_VBOX_POLL=0` alongside `HOMEMON_VBOX_IDS` to keep selected guests
+in the picker while VirtualBox live polling is paused. This mode reads the
+local registry for guest names and reports live readings as unavailable
+without invoking VBoxManage. Names come from configuration filenames in this
+mode. Existing history remains available within the API history window.

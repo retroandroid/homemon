@@ -11,14 +11,26 @@
   <header class="topbar">
     <div class="shell top">
       <a class="brand" href="/">HomeMon<span aria-hidden="true">.</span></a>
-      <span id="connection" class="badge" role="status">Connecting</span>
+      <div class="top-controls">
+        <span id="connection" class="badge" role="status">Connecting</span>
+        <button type="button" id="theme" class="theme-button" aria-pressed="false">Dark mode</button>
+      </div>
     </div>
   </header>
   <main class="shell">
-    <section class="intro">
-      <div><h1 id="host-title">Hardware</h1><p id="host-description" class="muted">Loading devices…</p></div>
-      <label class="control">Device<select id="device"></select></label>
+    <section id="picker" class="screen" aria-labelledby="picker-title">
+      <div class="intro"><div><h1 id="picker-title" tabindex="-1">Devices</h1><p id="picker-status" class="muted" role="status">Loading devices…</p></div></div>
+      <div id="device-list"></div>
     </section>
+    <section id="dashboard" class="screen" hidden aria-labelledby="host-title">
+    <a id="back" class="back-link" href="#">← Devices</a>
+    <div class="intro">
+      <div><h1 id="host-title" tabindex="-1">Hardware</h1><p id="host-description" class="muted">Loading devices…</p></div>
+      <div class="selectors">
+        <label class="control">Device<select id="device"></select></label>
+        <label class="control">View<select id="subject"></select></label>
+      </div>
+    </div>
     <section class="metrics" id="metrics" aria-label="Current resource readings"></section>
     <div class="workspace">
       <section class="hardware" aria-labelledby="hardware-title">
@@ -46,6 +58,7 @@
       </section>
     </div>
     <footer id="timestamp">Waiting for telemetry</footer>
+    </section>
   </main>
   <template id="metric-template">
     <article class="metric-card"><span class="metric-label"></span><strong class="metric-value"></strong><span class="metric-note"></span></article>

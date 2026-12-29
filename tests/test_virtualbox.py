@@ -139,3 +139,22 @@ def test_public_statistics_are_used_for_network_and_disk(monkeypatch):
         assert (
             readings[prefix + key].source == "VBoxManage debugvm public byte counters"
         )
+
+
+def test_paused_inventory_never_contacts_virtualbox(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOMEMON_VBOX_IDS", FIRST)
+    monkeypatch.setenv("HOMEMON_VBOX_POLL", "0")
+    monkeypatch.setenv("VBOX_USER_HOME", str(tmp_path))
+    (tmp_path / "VirtualBox.xml").write_text(
+        f'<VirtualBox xmlns="urn:test"><MachineRegistry><MachineEntry uuid="{{{FIRST}}}"'
+        ' src="VMs/Parallel guest.vbox"/></MachineRegistry></VirtualBox>'
+    )
+    query = Mock(side_effect=AssertionError("VBoxManage must stay disabled"))
+    monkeypatch.setattr(virtualbox, "query", query)
+    specs, readings = {}, {}
+    virtualbox.VirtualBox().collect(specs, readings)
+    prefix = f"vm.{FIRST}."
+    assert specs[prefix + "name"] == "Parallel guest"
+    assert specs[prefix + "state"] == "Polling paused"
+    assert readings[prefix + "cpu"].value is None
+    query.assert_not_called()

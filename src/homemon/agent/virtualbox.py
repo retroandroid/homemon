@@ -5,7 +5,9 @@ import os
 import re
 import subprocess
 import time
+from pathlib import Path
 from uuid import UUID
+from xml.etree import ElementTree
 
 import psutil
 
@@ -24,6 +26,20 @@ COUNTER_KEYS = {
     "BytesWritten": "write",
     "BytesReceived": "rx",
     "BytesTransmitted": "tx",
+}
+
+UNITS = {
+    "vcpus": "vCPU",
+    "ram": "MiB",
+    "vram": "MiB",
+    "capacity": "MiB",
+    "allocated": "MiB",
+    "cpu": "%",
+    "rss": "MiB",
+    "read": "B/s",
+    "write": "B/s",
+    "rx": "B/s",
+    "tx": "B/s",
 }
 
 
@@ -82,11 +98,46 @@ class VirtualBox:
                 logging.getLogger(__name__).warning(
                     "Ignoring invalid VM UUID in HOMEMON_VBOX_IDS"
                 )
+        self.poll = os.getenv("HOMEMON_VBOX_POLL", "1") != "0"
         self.previous: dict[str, Counters] = {}
         self.public_previous: dict[str, tuple[float, float, dict[str, int]]] = {}
 
+    def collect_paused(
+        self, specs: dict[str, str], readings: dict[str, Reading]
+    ) -> None:
+        """Publish names from the local registry without contacting VBoxSVC."""
+        config = Path(
+            os.getenv("VBOX_USER_HOME")
+            or Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+            / "VirtualBox"
+        )
+        names: dict[str, str] = {}
+        try:
+            registry = ElementTree.parse(config / "VirtualBox.xml")
+            for machine in registry.findall(".//{*}MachineRegistry/{*}MachineEntry"):
+                uid = machine.get("uuid", "").strip("{}").lower()
+                source = machine.get("src", "")
+                if uid in self.ids and source:
+                    names[uid] = Path(source).stem
+        except (OSError, ElementTree.ParseError):
+            pass
+        for uid in sorted(self.ids):
+            prefix = f"vm.{uid}."
+            specs[prefix + "name"] = names.get(uid, uid)
+            specs[prefix + "state"] = "Polling paused"
+            for key, unit in UNITS.items():
+                readings[prefix + key] = Reading(
+                    unit=unit,
+                    source="VirtualBox registry",
+                    scope="Virtual machine",
+                    reason="VirtualBox live polling is paused",
+                )
+
     def collect(self, specs: dict[str, str], readings: dict[str, Reading]) -> None:
         if not self.ids:
+            return
+        if not self.poll:
+            self.collect_paused(specs, readings)
             return
         try:
             active = processes(self.ids)
@@ -117,19 +168,6 @@ class VirtualBox:
                 )
                 or "None reported"
             )
-            fields = {
-                "vcpus": "vCPU",
-                "ram": "MiB",
-                "vram": "MiB",
-                "capacity": "MiB",
-                "allocated": "MiB",
-                "cpu": "%",
-                "rss": "MiB",
-                "read": "B/s",
-                "write": "B/s",
-                "rx": "B/s",
-                "tx": "B/s",
-            }
             values: dict[str, float] = {}
             for field, key in [("vcpus", "cpus"), ("ram", "memory"), ("vram", "vram")]:
                 if re.fullmatch(r"\d{1,12}", info.get(key, "")):
@@ -225,7 +263,7 @@ class VirtualBox:
                             public_keys.update(rates)
                     except (OSError, subprocess.SubprocessError, psutil.Error):
                         pass
-            for key, unit in fields.items():
+            for key, unit in UNITS.items():
                 why = reason
                 source = "Linux process counters"
                 scope = "VM process on host"
