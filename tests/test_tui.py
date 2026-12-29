@@ -36,3 +36,26 @@ async def test_keyboard_search_clears_unmatched_details_and_recovers():
         assert isinstance(app.focused, DataTable)
         assert app.selected == "demo"
         assert len(app.query_one(Sparkline).data) == 60
+
+
+async def test_vm_selection_keeps_host_and_guest_metrics_separate(monkeypatch):
+    from textual.widgets import Select
+
+    from homemon.tui import app as ui
+
+    devices = ui.demo_devices()
+    prefix = "vm.01010101-0101-0101-0101-010101010101."
+    devices[0]["latest"]["specs"].update(
+        {prefix + "name": "Fixture guest", prefix + "state": "saved"}
+    )
+    monkeypatch.setattr(ui, "demo_devices", lambda: devices)
+    app = Dashboard(demo=True)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.query_one("#subject", Select).value = prefix
+        await pilot.pause()
+        assert "Fixture guest • saved" in str(app.query_one("#info", Static).content)
+        assert app.query_one("#metric", Select).value == prefix + "cpu"
+        app.query_one("#subject", Select).value = "host"
+        await pilot.pause()
+        assert app.query_one("#metric", Select).value == "cpu.utilization"

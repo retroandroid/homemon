@@ -10,6 +10,7 @@ from typing import Protocol
 
 import psutil
 
+from homemon.agent.virtualbox import VirtualBox
 from homemon.shared.schema import Interface, Reading, Sample
 
 
@@ -91,6 +92,7 @@ class LinuxCollector:
         self.sys_root = sys_root
         self.proc_root = proc_root
         self.previous: dict[str, tuple[int, int, float, str]] = {}
+        self.vms = VirtualBox()
         self.previous_energy: dict[str, tuple[float, float, str]] = {}
         psutil.cpu_percent(interval=None)  # prime delta measurement
 
@@ -326,6 +328,7 @@ class LinuxCollector:
                     details="Host interface counters include LAN, VPN and virtual traffic; summing interfaces may double-count. Wi-Fi TX link speed is negotiated PHY rate, not actual throughput.",
                 )
             )
+        self.vms.collect(specs, readings)
         return Sample(
             boot_id=boot,
             uptime_s=max(0, time.time() - psutil.boot_time()),

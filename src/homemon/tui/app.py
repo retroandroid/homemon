@@ -11,13 +11,59 @@ from textual.widgets import (
     Footer,
     Header,
     Input,
-    Label,
     Select,
     Sparkline,
     Static,
 )
 
 from homemon.agent.runner import validate_url
+
+HOST_METRICS = [
+    ("CPU • %", "cpu.utilization"),
+    ("RAM • %", "memory.utilization"),
+    ("Interface RX • B/s", "network.rx"),
+    ("Interface TX • B/s", "network.tx"),
+]
+VM_METRICS = [
+    ("Process CPU • %", "cpu"),
+    ("Resident RAM • MiB", "rss"),
+    ("Disk reads • B/s", "read"),
+    ("Disk writes • B/s", "write"),
+    ("Adapter RX • B/s", "rx"),
+    ("Adapter TX • B/s", "tx"),
+    ("Disk images • MiB", "allocated"),
+]
+
+
+def vm_lines(sample: dict[str, Any], prefix: str) -> list[str]:
+    specs = sample["specs"]
+    lines = [
+        f"{specs[prefix + 'name']} • {specs.get(prefix + 'state', 'unknown')}",
+        prefix[3:-1],
+        specs.get(prefix + "os", ""),
+        specs.get(prefix + "adapters", ""),
+        "",
+    ]
+    for name, key in [
+        ("Assigned CPUs", "vcpus"),
+        ("Assigned RAM", "ram"),
+        ("Video RAM", "vram"),
+        ("Disk capacity", "capacity"),
+        ("Image size on host", "allocated"),
+        *VM_METRICS[:-1],
+    ]:
+        reading = sample["readings"].get(prefix + key, {})
+        value = reading.get("value")
+        display = (
+            f"{value:,.2f} {reading['unit']}"
+            if value is not None
+            else "N/A — " + reading.get("reason", "Unavailable")
+        )
+        lines.append(f"{name.split(' • ')[0]}: {display}")
+    return lines + [
+        "",
+        "CPU 100% = one host core. RAM and disk I/O include VM process overhead. Image size excludes unattached snapshots.",
+    ]
 
 
 class Dashboard(App[None]):
@@ -49,6 +95,8 @@ class Dashboard(App[None]):
         self.url, self.token, self.demo = url, token, demo
         self.devices: list[dict[str, Any]] = []
         self.selected: str | None = None
+        self.subjects: list[tuple[str, str]] = []
+        self.chart_prefix = ""
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -57,20 +105,17 @@ class Dashboard(App[None]):
         with Horizontal(id="body"):
             yield DataTable(id="devices", cursor_type="row")
             with VerticalScroll(id="detail"):
-                yield Static("Select a device", id="info", markup=False)
-                yield Label("HISTORY • captured sample order")
                 yield Select(
-                    [
-                        ("CPU • %", "cpu.utilization"),
-                        ("RAM • %", "memory.utilization"),
-                        ("Interface RX • B/s", "network.rx"),
-                        ("Interface TX • B/s", "network.tx"),
-                    ],
+                    [("Host", "host")], value="host", allow_blank=False, id="subject"
+                )
+                yield Select(
+                    HOST_METRICS,
                     value="cpu.utilization",
                     allow_blank=False,
                     id="metric",
                 )
                 yield Sparkline([], id="history")
+                yield Static("Select a device", id="info", markup=False)
         yield Static("", id="status")
         yield Footer()
 
@@ -170,6 +215,33 @@ class Dashboard(App[None]):
         if device is None:
             return
         sample = device.get("latest") or {}
+        specs = sample.get("specs", {})
+        subjects = [("Host • " + device["name"], "host")] + sorted(
+            [
+                ("VM • " + v + " • " + specs.get(k[:-4] + "state", "unknown"), k[:-4])
+                for k, v in specs.items()
+                if k.startswith("vm.") and k.endswith(".name")
+            ]
+        )
+        chooser = self.query_one("#subject", Select)
+        if subjects != self.subjects:
+            self.subjects = subjects
+            old = chooser.value
+            with chooser.prevent(Select.Changed):
+                chooser.set_options(subjects)
+                chooser.value = old if old in dict(subjects).values() else "host"
+        prefix = "" if chooser.value == "host" else str(chooser.value)
+        if prefix != self.chart_prefix:
+            self.query_one(Sparkline).data = []
+            self.chart_prefix = prefix
+            chart = self.query_one("#metric", Select)
+            with chart.prevent(Select.Changed):
+                chart.set_options(
+                    [(label, prefix + key) for label, key in VM_METRICS]
+                    if prefix
+                    else HOST_METRICS
+                )
+                chart.value = prefix + "cpu" if prefix else "cpu.utilization"
         lines = [
             device["name"],
             f"Last contact: {device['last_contact']}",
@@ -180,9 +252,11 @@ class Dashboard(App[None]):
             "",
             "HARDWARE",
         ]
-        lines.extend(f"{k}: {v}" for k, v in sample.get("specs", {}).items())
+        lines.extend(f"{k}: {v}" for k, v in specs.items() if not k.startswith("vm."))
         lines.append("\nREADINGS")
         for name, reading in sample.get("readings", {}).items():
+            if name.startswith("vm."):
+                continue
             value = reading["value"]
             lines.append(
                 f"{name}: {value if value is not None else 'N/A'} {reading['unit']}"
@@ -198,7 +272,14 @@ class Dashboard(App[None]):
             lines.append(
                 f"{interface['name']}: ↓ {round(rx) if rx is not None else 'N/A'} B/s ↑ {round(tx) if tx is not None else 'N/A'} B/s\nTotals RX {interface['rx_bytes']} / TX {interface['tx_bytes']} bytes\nLink {interface['speed_mbps'] or 'N/A'} Mbps • Wi-Fi signal {interface['wifi_signal_dbm'] if interface['wifi_signal_dbm'] is not None else 'N/A'} dBm • Wi-Fi link {interface['wifi_link_mbps'] or 'N/A'} Mbps\n{interface['details']}\n{interface.get('unavailable', {})}"
             )
+        if prefix:
+            lines = lines[:3] + [""] + vm_lines(sample, prefix)
+        elif len(subjects) > 1:
+            lines[6:6] = (
+                ["VIRTUAL MACHINES"] + [label for label, _ in subjects[1:]] + [""]
+            )
         self.query_one("#info", Static).update("\n".join(lines))
+        metric = str(self.query_one("#metric", Select).value)
         try:
             history: list[dict[str, Any]]
             if self.demo:
@@ -219,7 +300,11 @@ class Dashboard(App[None]):
                     )
                     response.raise_for_status()
                     history = response.json()
-            metric = str(self.query_one(Select).value)
+            if (
+                self.selected != device_id
+                or str(self.query_one("#metric", Select).value) != metric
+            ):
+                return
             values = []
             for point in history:
                 if metric.startswith("network."):
@@ -237,7 +322,11 @@ class Dashboard(App[None]):
                     values.append(value)
             self.query_one(Sparkline).data = values
         except httpx.HTTPError:
-            self.query_one(Sparkline).data = []
+            if (
+                self.selected == device_id
+                and str(self.query_one("#metric", Select).value) == metric
+            ):
+                self.query_one(Sparkline).data = []
 
 
 def demo_devices() -> list[dict[str, Any]]:

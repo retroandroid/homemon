@@ -21,3 +21,26 @@
 The CachyOS i5-14600KF/RX 6950 XT host has been sampled locally; this proves accessible collection paths, not every physical sensor. Fixtures cover AMD-style hwmon units and counter resets. Containers, virtual machines, denied ioctls and kernel configuration can hide interfaces/sensors. Missing data stays null with a reason. Generic hwmon names preserve their source and scope rather than guessing that every reported watt is CPU package or wall power.
 
 The host agent runs without root or capabilities. Read-only sysfs exports are normally enough for coretemp/amdgpu. Do not grant broad sudo, CAP_SYS_ADMIN or GPU tuning rights. If a particular sensor is root-readable only, prefer leaving it unavailable; document and narrowly review a udev read permission before enabling it. Never change clocks, voltages, fan curves, power limits, interface settings or router configuration. `iw` is invoked only with `dev NAME link`, no shell interpolation.
+
+## VirtualBox guests
+
+Run `VBoxManage list vms` as the account that owns the VirtualBox inventory. Set
+`HOMEMON_VBOX_IDS` to a comma-separated list of VM UUIDs in the host agent's
+environment and restart the agent. The dashboard's Host selector opens each
+guest's resource view and history. Telemetry stays under the host's enrolled
+device, and UUIDs preserve history across guest renames.
+
+Each VM shows its state, configured OS, vCPU count, assigned RAM and VRAM,
+adapter modes, and the capacity and host size of attached disk images where
+readable. Image size covers the attached images and can exclude snapshot parents
+and saved-state files. For running VMs the agent uses the matching Linux VM
+process for CPU, resident RAM and disk I/O. CPU at 100% represents one host core.
+Those counters include hypervisor overhead and host caching effects. Adapter
+rates appear when exposed by the existing VirtualBox metrics collector.
+Guest filesystem usage and guest OS memory utilization require an agent inside
+the VM. Live readings for stopped guests and inaccessible counters show as
+unavailable.
+
+VirtualBox queries run under the host agent's account and require access to
+that account's VM inventory. The collector uses read-only VBoxManage queries
+and keeps its output compatible with existing telemetry storage.
