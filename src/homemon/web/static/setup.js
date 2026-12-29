@@ -55,18 +55,7 @@
       const device = await response.json();
       if (attempt !== generation) return;
       tokenField.value = device.token;
-      command.value = [
-        "make setup && (",
-        "  umask 077",
-        "  mkdir -p .secrets",
-        "  export HOMEMON_URL=" + quote(url.origin),
-        "  export HOMEMON_DEVICE_ID=" + quote(device.id),
-        "  export HOMEMON_STATE=.secrets/agent-buffer.db",
-        '  if [ -f homemon-ca.pem ]; then export SSL_CERT_FILE="$PWD/homemon-ca.pem"; fi',
-        "  read -rsp 'Paste device token: ' HOMEMON_DEVICE_TOKEN && printf '\\n' &&",
-        "    export HOMEMON_DEVICE_TOKEN && uv run --locked homemon agent",
-        ")",
-      ].join("\n");
+      command.value = "./join " + quote(url.origin) + " " + quote(device.id);
       status.textContent = "Credentials created. Close this dialog after copying the device token.";
       result.hidden = false;
     } catch {

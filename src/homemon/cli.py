@@ -52,6 +52,7 @@ def main() -> None:
     parser.add_argument("--metric", default="cpu.utilization")
     parser.add_argument("--threshold", type=float, default=90)
     parser.add_argument("--stale-after", type=int, default=120)
+    parser.add_argument("--bind", choices=["127.0.0.1", "0.0.0.0"], default="127.0.0.1")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.command in {"dashboard", "demo"}:
@@ -66,7 +67,7 @@ def main() -> None:
 
         uvicorn.run(
             create_app(args.url, args.token),
-            host="127.0.0.1",
+            host=args.bind,
             port=8170,
             access_log=False,
         )

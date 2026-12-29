@@ -67,21 +67,21 @@
     <label class="control">Role<select id="setup-role"><option value="server">Home server · receive and display</option><option value="device">Linux device · send readings</option></select></label>
     <section id="setup-server">
       <p class="muted">Run this once on the machine that will store readings and host the dashboard. From the HomeMon checkout:</p>
-      <pre>make server</pre>
+      <pre>./start</pre>
       <p class="muted">Open the dashboard on the server or use an SSH tunnel. To let devices report over your LAN, configure private HTTPS and give each device the server CA certificate.</p>
     </section>
     <section id="setup-device" hidden>
       <form id="enrollment">
         <label class="control">Device name<input name="name" required maxlength="120" placeholder="Laptop"></label>
         <label class="control">Server address<input name="url" type="url" required placeholder="https://home-server:8443"></label>
-        <label class="control">Server admin token<input name="token" type="password" required autocomplete="off"></label>
+        <label class="control">Server admin token (run ./start token on the server)<input name="token" type="password" required autocomplete="off"></label>
         <button type="submit" class="theme-button">Create device credentials</button>
       </form>
       <p class="muted" id="setup-status" role="status"></p>
       <div id="setup-result" hidden>
         <p class="muted">On the Linux device, open your HomeMon checkout and paste this command. For a private HTTPS server, put its CA certificate in that checkout as <code>homemon-ca.pem</code>. Paste the device token only when prompted.</p>
         <label class="control">Device token<input id="device-token" readonly></label>
-        <label class="control">Device setup command<textarea id="setup-command" readonly rows="8"></textarea></label>
+        <label class="control">Device setup command<textarea id="setup-command" readonly rows="2"></textarea></label>
         <button type="button" id="copy-command" class="theme-button">Copy command</button>
       </div>
     </section>

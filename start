@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+compose=(docker compose -f compose.yaml -f compose.quickstart.yaml)
+case "${1:-up}" in
+  up)
+    docker compose version >/dev/null
+    docker info >/dev/null
+    if [[ ! -e .env ]]; then
+      umask 077
+      temporary=$(mktemp .env.XXXXXX)
+      trap 'rm -f -- "$temporary"' EXIT
+      for key in POSTGRES_PASSWORD HOMEMON_ADMIN_TOKEN GRAFANA_PASSWORD; do
+        printf '%s=%s\n' "$key" "$(od -An -v -tx1 -N32 /dev/urandom | tr -d ' \n')" >> "$temporary"
+      done
+      ln -- "$temporary" .env || [[ -f .env ]]
+    fi
+    "${compose[@]}" build api
+    "${compose[@]}" up -d --no-build --wait
+    "${compose[@]}" port api 8170 | sed 's@^@Open http://@'
+    ;;
+  stop) "${compose[@]}" down ;;
+  token)
+    # This command displays the administrator credential to the local operator.
+    sed -n 's/^HOMEMON_ADMIN_TOKEN=//p' .env
+    ;;
+  *) printf 'Usage: %s [up|stop|token]\n' "$0" >&2; exit 2 ;;
+esac

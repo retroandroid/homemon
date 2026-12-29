@@ -1,0 +1,31 @@
+services:
+  api:
+    ports:
+      - '127.0.0.1:${HOMEMON_WEB_PORT:-8170}:8170'
+  web:
+    image: ${HOMEMON_IMAGE:-homemon:local}
+    pull_policy: never
+    command: [homemon, web, --bind, '0.0.0.0']
+    network_mode: service:api
+    environment:
+      HOMEMON_URL: http://127.0.0.1:8000
+      HOMEMON_ADMIN_TOKEN: ${HOMEMON_ADMIN_TOKEN:?Set HOMEMON_ADMIN_TOKEN}
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8170/', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
