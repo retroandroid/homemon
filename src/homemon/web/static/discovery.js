@@ -80,22 +80,12 @@
     el("pair-url").value = "Start HomeMon in LAN mode to get a connection code.";
     try {
       const link = await request("/data/pairing-link");
-      if (link.firewall_rule) {
-        el("lan-firewall-command").value = link.firewall_rule;
-        el("lan-firewall").hidden = false;
-      }
+      el("lan-firewall").hidden = !link.firewall_setup;
       if (link.url && /^[a-f0-9]{64}$/.test(link.ca_sha256)) {
         el("pair-url").value = new URL(link.url).origin + " " + link.ca_sha256;
       }
     } catch { /* loopback fallback */ }
     if (discovery.open) await scan();
-  };
-  el("copy-lan-firewall").onclick = async () => {
-    const field = el("lan-firewall-command");
-    try {
-      await navigator.clipboard.writeText(field.value);
-      status.textContent = "Firewall rule copied.";
-    } catch { field.select(); }
   };
   setInterval(scan, 2500);
   el("copy-pair-code").onclick = async () => {

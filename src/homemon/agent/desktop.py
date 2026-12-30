@@ -25,6 +25,7 @@ import httpx
 from homemon.agent import pairing
 from homemon.agent.collectors import LinuxCollector
 from homemon.agent.desktop_host import lan_addresses
+from homemon.agent.firewall import allow_local_devices
 from homemon.agent.native_host import NativeHost
 from homemon.agent.runner import run
 from homemon.agent.windows import WindowsCollector
@@ -178,6 +179,9 @@ def main() -> None:
     dashboard = ""
     host_running = False
     host_actions: ttk.Frame | None = None
+    firewall_section: ttk.Frame | None = None
+    firewall_button: ttk.Button | None = None
+    firewall_status = tk.StringVar()
     current = ""
     close_after_work = False
 
@@ -218,9 +222,11 @@ def main() -> None:
         worker.start()
 
     def panel(page: str, title: str, description: str) -> None:
-        nonlocal current, host_actions
+        nonlocal current, host_actions, firewall_section, firewall_button
         current = page
         host_actions = None
+        firewall_section = None
+        firewall_button = None
         controls.clear()
         for child in body.winfo_children():
             child.destroy()
@@ -342,7 +348,7 @@ def main() -> None:
             entry.bind("<Return>", lambda _: connect())
 
     def host_page() -> None:
-        nonlocal host_actions
+        nonlocal host_actions, firewall_section, firewall_button
         panel(
             "host",
             "Host a dashboard",
@@ -399,6 +405,39 @@ def main() -> None:
         ttk.Button(host_actions, text="Stop server", command=lambda: stop_host()).pack(
             side="right"
         )
+        firewall_section = ttk.Frame(body)
+        firewall_button = ttk.Button(
+            firewall_section, text="Allow local devices", command=request_firewall
+        )
+        firewall_button.pack(side="left")
+        ttk.Label(
+            firewall_section,
+            textvariable=firewall_status,
+            style="Muted.TLabel",
+            wraplength=325,
+        ).pack(side="left", padx=(12, 0))
+
+    def request_firewall() -> None:
+        rule = host.firewall_rule
+        if not host_running or rule is None or firewall_button is None:
+            return
+        firewall_button.state(["disabled"])
+        firewall_status.set("Approve the system prompt to allow this local network.")
+
+        def apply() -> None:
+            try:
+                allow_local_devices(rule)
+            except subprocess.TimeoutExpired:
+                message = "The administrator prompt timed out. Try again."
+            except (ValueError, OSError) as exc:
+                message = str(exc)
+            else:
+                message = (
+                    "Local devices can connect. Approve each device in the dashboard."
+                )
+            events.put(("firewall", message))
+
+        threading.Thread(target=apply, daemon=True).start()
 
     def open_dashboard() -> None:
         nonlocal dashboard
@@ -448,10 +487,21 @@ def main() -> None:
             elif kind == "open":
                 host_running = True
                 dashboard = str(value)
+                if host.firewall_rule and firewall_section:
+                    firewall_status.set(
+                        "One-time setup if your firewall blocks devices."
+                    )
+                    firewall_section.pack(fill="x", pady=(15, 0))
                 open_dashboard()
             elif kind == "stopped":
                 dashboard = ""
                 host_running = False
+                if firewall_section:
+                    firewall_section.pack_forget()
+            elif kind == "firewall":
+                firewall_status.set(str(value))
+                if firewall_button:
+                    firewall_button.state(["!disabled"])
             elif kind == "finished":
                 set_busy(False)
                 if current == "device" and identity.exists() and len(controls) > 2:

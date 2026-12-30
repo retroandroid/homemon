@@ -2,24 +2,44 @@ from types import SimpleNamespace
 
 import pytest
 
-from homemon.agent import desktop, desktop_host, native_host, windows
+from homemon.agent import desktop, desktop_host, firewall, windows
 from homemon.agent.desktop_host import DesktopHost
 
 
-def test_ufw_rule_allows_only_the_serving_interface_and_private_subnet(monkeypatch):
-    monkeypatch.setattr(native_host.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(native_host.Path, "read_text", lambda _: "ENABLED=yes\n")
+def test_firewall_prompt_uses_the_actual_lan_endpoint(monkeypatch):
+    monkeypatch.setattr(firewall.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(firewall, "ufw_enabled", lambda: True)
     entry = SimpleNamespace(
-        family=native_host.socket.AF_INET,
+        family=firewall.socket.AF_INET,
         address="192.168.68.111",
         netmask="255.255.255.0",
     )
-    monkeypatch.setattr(native_host.psutil, "net_if_addrs", lambda: {"enp7s0": [entry]})
-    assert native_host.ufw_lan_rule(entry.address, 8443) == (
-        "sudo ufw allow in on enp7s0 from 192.168.68.0/24 to 192.168.68.111 port 8443 proto tcp"
-    )
+    monkeypatch.setattr(firewall.psutil, "net_if_addrs", lambda: {"enp7s0": [entry]})
+    rule = firewall.firewall_for(entry.address, 8443)
+    assert rule is not None
+    arguments = "allow in on enp7s0 from 192.168.68.0/24 to 192.168.68.111 port 8443 proto tcp".split()
+    assert rule.ufw_arguments() == arguments
+    calls = []
+    monkeypatch.setattr(firewall.Path, "is_file", lambda _: True)
+
+    def cancel(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=126)
+
+    monkeypatch.setattr(firewall.subprocess, "run", cancel)
+    with pytest.raises(ValueError, match="canceled"):
+        firewall.allow_local_devices(rule)
+    assert calls == [
+        ["/usr/bin/pkexec", "--disable-internal-agent", "/usr/sbin/ufw", *arguments]
+    ]
+
+    script = rule.windows_script()
+    assert "-Verb RunAs" in script
+    assert "localip=192.168.68.111 remoteip=192.168.68.0/24 localport=8443" in script
+    assert "profile=private enable=yes edge=no" in script
+    assert "NetworkCategory -ne 'Private'" in script
     entry.netmask = "0.0.0.0"
-    assert native_host.ufw_lan_rule(entry.address, 8443) == ""
+    assert firewall.firewall_for(entry.address, 8443) is None
 
 
 def test_docker_socket_permission_error_explains_action(monkeypatch, tmp_path):

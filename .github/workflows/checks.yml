@@ -178,6 +178,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $script = uv run --no-sync python -c "from homemon.agent.firewall import LanRule; from ipaddress import IPv4Address, IPv4Network; print(LanRule('Windows', IPv4Address('192.168.1.10'), IPv4Network('192.168.1.0/24'), 8443).windows_script())"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseInput(($script -join "`n"), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors -join "`n") }
           $app = Start-Process -FilePath (Resolve-Path desktop-dist/HomeMon.exe) -ArgumentList '--self-test' -PassThru -Wait
           if ($app.ExitCode -ne 0) { exit $app.ExitCode }
           Compress-Archive -Path desktop-dist/HomeMon.exe -DestinationPath homemon-windows-x64.zip

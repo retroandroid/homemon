@@ -30,10 +30,11 @@ readings. Select a LAN address to pair other devices, or use **This computer
 only** for local monitoring. Keep the app open while hosting. **Stop server**
 saves your history in the app's user data folder.
 
-If the host firewall blocks incoming connections, allow the HomeMon port from
-your local network once. On Linux hosts using UFW, **Find devices** shows the
-rule under **Device cannot reach this host?** A host administrator applies the
-rule once, and you approve each new device in HomeMon.
+If devices cannot reach the host, click **Allow local devices** in the HomeMon
+desktop window and approve the system prompt once. This works with UFW and a
+graphical Polkit agent on Linux, and with Windows Firewall on a network marked
+**Private**. On a managed computer, an administrator may need to allow it.
+After setup, approve each new device in **Find devices**.
 
 Existing Docker hosts can continue using the checkout and `./start lan`.
 The desktop host uses its own local database, so devices moving from a Docker
