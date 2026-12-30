@@ -4,7 +4,6 @@
   const first = el("first-role");
   const discovery = el("discovery");
   const status = el("discovery-status");
-  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
   let setupKey = "";
   const supplied = new URLSearchParams(location.hash.slice(1)).get("setup");
   try {
@@ -46,7 +45,7 @@
               method: "POST", headers: {"X-HomeMon-Setup": setupKey},
             });
             await scan();
-            status.textContent = "Approved. The device can now start its agent.";
+            status.textContent = "Approved. The device will start sending readings.";
           } catch (error) {
             status.textContent = error.message === "401" ? "Open the private link from ./start dashboard." : "Could not approve. Check that the pairing page is still open.";
           } finally {
@@ -64,14 +63,22 @@
   }
   el("find-devices").onclick = async () => {
     discovery.showModal();
-    el("pair-url").value = "Start HomeMon in LAN mode to get a join command.";
+    el("pair-url").value = "Start HomeMon in LAN mode to get a connection code.";
     try {
       const link = await request("/data/pairing-link");
       if (link.url && /^[a-f0-9]{64}$/.test(link.ca_sha256)) {
-        el("pair-url").value = "./join " + quote(new URL(link.url).origin) + " " + quote(link.ca_sha256);
+        el("pair-url").value = new URL(link.url).origin + " " + link.ca_sha256;
       }
     } catch { /* loopback fallback */ }
     if (discovery.open) await scan();
+  };
+  el("copy-pair-code").onclick = async () => {
+    const field = el("pair-url");
+    if (!field.value.startsWith("https://")) return;
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = "Connection code copied.";
+    } catch { field.select(); }
   };
   el("scan").onclick = scan;
   el("discovery-close").onclick = () => discovery.close();

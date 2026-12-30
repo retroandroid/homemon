@@ -1,0 +1,76 @@
+from types import SimpleNamespace
+
+import pytest
+
+from homemon.agent import desktop, windows
+
+
+def test_desktop_accepts_connection_code_and_legacy_join_text():
+    code = "https://192.168.1.10:8443 " + "a" * 64
+    assert desktop.parse_code(code) == ("https://192.168.1.10:8443", "a" * 64)
+    assert desktop.parse_code("./join " + code) == desktop.parse_code(code)
+    with pytest.raises(ValueError, match="connection code"):
+        desktop.parse_code("https://192.168.1.10:8443 fake")
+
+
+def test_linux_shortcut_launches_the_extracted_app_without_a_terminal(
+    monkeypatch, tmp_path
+):
+    target = tmp_path / "HomeMon app" / "HomeMon-Agent"
+    app_menu = tmp_path / "app-menu"
+    desktop_folder = tmp_path / "Desktop"
+    desktop_folder.mkdir()
+    monkeypatch.setattr(desktop.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(desktop.sys, "executable", str(target))
+    monkeypatch.setattr(desktop.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(
+        desktop.subprocess, "check_output", lambda *a, **kw: str(desktop_folder)
+    )
+    monkeypatch.setenv("XDG_DATA_HOME", str(app_menu))
+    launcher = app_menu / "applications" / "homemon-agent.desktop"
+    desktop.create_shortcut()
+    content = launcher.read_text()
+    assert f'Exec="{target}"' in content
+    assert "Terminal=false" in content
+    assert (desktop_folder / launcher.name).read_text() == content
+
+
+def test_windows_collector_reads_independent_resources(monkeypatch):
+    psutil = windows.psutil
+    monkeypatch.setattr(psutil, "boot_time", lambda: 10)
+    monkeypatch.setattr(psutil, "cpu_percent", lambda **_: 13.5)
+    monkeypatch.setattr(
+        psutil, "virtual_memory", lambda: SimpleNamespace(total=100, percent=20)
+    )
+    monkeypatch.setattr(
+        psutil, "disk_usage", lambda _drive: SimpleNamespace(total=1000, percent=30)
+    )
+    monkeypatch.setattr(psutil, "cpu_freq", lambda: None)
+    monkeypatch.setattr(
+        psutil,
+        "net_if_stats",
+        lambda: {"Ethernet": SimpleNamespace(isup=True, speed=1000)},
+    )
+    times = iter((20, 30, 40))
+    monkeypatch.setattr(
+        windows, "time", SimpleNamespace(monotonic=lambda: next(times), time=lambda: 45)
+    )
+    samples = iter((100, 300, 50))
+
+    def interface_counters(**_):
+        received = next(samples)
+        return {
+            "Ethernet": SimpleNamespace(bytes_recv=received, bytes_sent=2 * received)
+        }
+
+    monkeypatch.setattr(psutil, "net_io_counters", interface_counters)
+    collector = windows.WindowsCollector()
+    sample = collector.collect()
+    assert sample.readings["cpu.utilization"].value == 13.5
+    assert sample.readings["memory.utilization"].value == 20
+    assert sample.readings["storage.root.utilization"].value == 30
+    assert sample.readings["cpu.temperature"].value is None
+    assert sample.interfaces[0].rx_bytes_s is None
+    measured = collector.collect().interfaces[0]
+    assert (measured.rx_bytes_s, measured.tx_bytes_s) == (20, 40)
+    assert collector.collect().interfaces[0].rx_bytes_s is None

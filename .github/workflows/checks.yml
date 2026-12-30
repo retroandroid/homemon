@@ -138,3 +138,43 @@ jobs:
           retention-days: 7
       - if: always()
         run: docker compose -f compose.yaml -f compose.quickstart.yaml --profile tls down -v
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          version: 0.9.18
+          enable-cache: true
+      - run: uv python install 3.12 && uv sync --locked --no-dev --python 3.12
+      - run: uv pip install pyinstaller==6.17.0
+      - name: Build windowed app
+        run: uv run --no-sync pyinstaller --onefile --windowed --name HomeMon-Agent --distpath desktop-dist src/homemon/agent/desktop.py
+      - name: Test and archive Linux app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth
+          xvfb-run -a desktop-dist/HomeMon-Agent --self-test
+          tar -czf homemon-agent-linux-x64.tar.gz -C desktop-dist HomeMon-Agent
+      - name: Test and archive Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath (Resolve-Path desktop-dist/HomeMon-Agent.exe) -ArgumentList '--self-test' -PassThru -Wait
+          if ($app.ExitCode -ne 0) { exit $app.ExitCode }
+          Compress-Archive -Path desktop-dist/HomeMon-Agent.exe -DestinationPath homemon-agent-windows-x64.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            homemon-agent-linux-x64.tar.gz
+            homemon-agent-windows-x64.zip
+          if-no-files-found: error

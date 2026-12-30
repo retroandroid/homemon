@@ -67,12 +67,12 @@
     <p class="muted">Choose the main host to see readings, or connect a device to send them.</p>
     <button id="choose-host" type="button">Main host</button>
     <button id="choose-device" type="button">This device</button>
-    <p id="device-role-help" class="muted" hidden>On the main host, open Find devices and copy the join command. Run that command on this device.</p>
+    <p id="device-role-help" class="muted" hidden>Open HomeMon Agent on this device and paste the connection code from the main host’s Find devices page.</p>
   </dialog>
   <dialog id="discovery">
     <div class="panel-head"><h2>Find devices</h2><button id="discovery-close" type="button">Close</button></div>
-    <p class="muted">Run this command in the HomeMon checkout on the device, then approve its code here.</p>
-    <label class="control">Join command<input id="pair-url" readonly></label>
+    <p class="muted">Open HomeMon Agent on the device, paste the connection code, then approve the matching request here.</p>
+    <label class="control">Connection code<input id="pair-url" readonly></label>
     <p class="muted" id="pair-unlock" hidden>Open the private dashboard link printed by the server. Run <code>./start dashboard</code> to show it again.</p>
     <button id="scan" type="button">Refresh waiting devices</button>
     <p id="discovery-status" role="status"></p>

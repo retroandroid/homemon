@@ -1,15 +1,19 @@
 import json
 import logging
+import platform
 import random
 import signal
 import sqlite3
+import ssl
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 
-from homemon.agent.collectors import LinuxCollector
+from homemon.agent.collectors import Collector, LinuxCollector
+from homemon.agent.windows import WindowsCollector
 from homemon.shared.schema import Sample
 
 log = logging.getLogger("homemon.agent")
@@ -78,16 +82,23 @@ def run(
     capacity: int,
     *,
     heartbeat: Path | None = None,
+    stop: threading.Event | None = None,
+    on_status: Callable[[str], None] | None = None,
+    transport_security: ssl.SSLContext | bool = True,
 ) -> None:
     validate_url(url)
     if interval < 1:
         raise ValueError("interval must be >= 1 second")
-    stop = threading.Event()
-    for signum in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(signum, lambda *_: stop.set())
+    if stop is None:
+        stop = threading.Event()
+        stop_event = stop
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, lambda *_: stop_event.set())
     state.parent.mkdir(parents=True, exist_ok=True)
+    collector: Collector = (
+        WindowsCollector() if platform.system() == "Windows" else LinuxCollector()
+    )
     buffer = Buffer(state, capacity)
-    collector = LinuxCollector()
     failures = 0
     dropped_total = 0
     retry_at = 0.0
@@ -95,7 +106,10 @@ def run(
 
     try:
         with httpx.Client(
-            timeout=10, headers={"Authorization": f"Bearer {token}"}
+            timeout=10,
+            verify=transport_security,
+            trust_env=transport_security is True,
+            headers={"Authorization": f"Bearer {token}"},
         ) as client:
             while not stop.is_set():
                 sample = collector.collect()
@@ -125,6 +139,8 @@ def run(
                                 buffer.ack(seq)
                                 continue
                             if response.status_code == 429:
+                                if on_status:
+                                    on_status("Server busy · readings queued")
                                 try:
                                     wait = int(response.headers.get("Retry-After", "1"))
                                 except ValueError:
@@ -148,7 +164,16 @@ def run(
                             if heartbeat is not None:
                                 heartbeat.touch()
                             failures = 0
+                            if on_status:
+                                on_status("Connected · sending readings")
                         except httpx.HTTPError as exc:
+                            if on_status:
+                                reason = (
+                                    f"HTTP {exc.response.status_code}"
+                                    if isinstance(exc, httpx.HTTPStatusError)
+                                    else type(exc).__name__
+                                )
+                                on_status(f"Retrying · {reason}")
                             failures = min(failures + 1, 10)
                             retry_at = time.monotonic() + random.uniform(
                                 0, min(300, 2**failures)

@@ -9,8 +9,10 @@ import socket
 import ssl
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Event
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -31,7 +33,16 @@ def store(path: Path, content: bytes) -> None:
     temporary.replace(path)
 
 
-def bootstrap(url: str, checksum: str) -> None:
+def bootstrap(
+    url: str,
+    checksum: str,
+    *,
+    identity_path: Path | None = None,
+    ca_path: Path | None = None,
+    status: Callable[[str], None] | None = None,
+    stop: Event | None = None,
+) -> None:
+    notify = status or (lambda message: print(message, flush=True))
     parts = urlsplit(url)
     if (
         parts.scheme != "https"
@@ -43,17 +54,19 @@ def bootstrap(url: str, checksum: str) -> None:
         or parts.fragment
         or not re.fullmatch(r"[a-fA-F0-9]{64}", checksum)
     ):
-        raise ValueError("Copy the join command from your host dashboard")
+        raise ValueError("Copy the connection code from Find devices")
     url = url.rstrip("/")
     # Only fetch a public certificate, then authenticate it against the
-    # checksum supplied out of band in the operator's join command.
+    # checksum supplied out of band in the operator's connection code.
     response = httpx.get(url + "/pair/ca", verify=False, trust_env=False, timeout=8)
     response.raise_for_status()
     pem = response.content
     if len(pem) > 8192 or not hmac.compare_digest(
         hashlib.sha256(pem).hexdigest(), checksum.lower()
     ):
-        raise ValueError("The server certificate changed. Copy a fresh join command.")
+        raise ValueError(
+            "The server certificate changed. Copy a fresh connection code."
+        )
     context = ssl.create_default_context(cadata=pem.decode("ascii"))
     headers = {"X-HomeMon-Dashboard": "1"}
     with httpx.Client(
@@ -71,13 +84,14 @@ def bootstrap(url: str, checksum: str) -> None:
         key = pending["id"]
         if not re.fullmatch(r"[a-f0-9]{24}", key):
             raise ValueError("Unexpected pairing response")
-        print(
-            f"On the host, open Find devices and approve code {key[-6:].upper()}.",
-            flush=True,
-        )
+        notify(f"On the host, open Find devices and approve code {key[-6:].upper()}.")
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
-            time.sleep(2.5)
+            if stop is not None:
+                if stop.wait(2.5):
+                    raise ValueError("Pairing canceled")
+            else:
+                time.sleep(2.5)
             result = (
                 client.post(
                     f"/pair/status/{key}",
@@ -92,11 +106,11 @@ def bootstrap(url: str, checksum: str) -> None:
                     "id": str(UUID(result["id"])),
                     "token": result["token"],
                 }
-                store(CA, pem)
-                store(IDENTITY, json.dumps(identity).encode())
-                print("Connected. Sending readings.", flush=True)
+                store(ca_path or CA, pem)
+                store(identity_path or IDENTITY, json.dumps(identity).encode())
+                notify("Approved · sending first sample")
                 return
-    raise ValueError("Approval timed out. Run the join command again.")
+    raise ValueError("Approval timed out. Try connecting again.")
 
 
 def main() -> None:
