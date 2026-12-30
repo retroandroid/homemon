@@ -3,6 +3,33 @@ from types import SimpleNamespace
 import pytest
 
 from homemon.agent import desktop, windows
+from homemon.agent.desktop_host import DesktopHost
+
+
+def test_desktop_host_reuses_secrets_and_sets_lan_fingerprint(monkeypatch, tmp_path):
+    host = DesktopHost(tmp_path / "host", tmp_path / "bundle")
+    monkeypatch.setattr(host, "_check_engine", lambda: None)
+    calls = []
+    fingerprint = "a" * 64
+
+    def compose(*args, **kwargs):
+        calls.append(args)
+        return f"{fingerprint}  /data/caddy/pki/authorities/local/root.crt"
+
+    monkeypatch.setattr(host, "_compose", compose)
+    local_url = host.start("", lambda _: None)
+    settings = host._settings()
+    assert settings["HOMEMON_PAIR_CA_SHA256"] == ""
+    assert ("stop", "edge", "ingress") in calls
+
+    assert host.start("192.168.1.10", lambda _: None) == local_url
+    updated = host._settings()
+    assert updated["HOMEMON_ADMIN_TOKEN"] == settings["HOMEMON_ADMIN_TOKEN"]
+    assert updated["HOMEMON_PAIR_URL"] == "https://192.168.1.10:8443/pair"
+    assert updated["HOMEMON_PAIR_CA_SHA256"] == fingerprint
+    assert all("host-agent" not in command for command in calls)
+    with pytest.raises(ValueError, match="private address"):
+        host.start("8.8.8.8", lambda _: None)
 
 
 def test_desktop_accepts_connection_code_and_legacy_join_text():

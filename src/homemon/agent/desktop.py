@@ -1,4 +1,4 @@
-"""Windowed sender for the Windows and Linux desktop bundles."""
+"""Windowed host and device launcher for Windows and Linux."""
 
 import json
 import os
@@ -12,14 +12,17 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
+from collections.abc import Callable
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import font, messagebox, ttk
 from uuid import UUID
 
 import httpx
 
 from homemon.agent import pairing
 from homemon.agent.collectors import LinuxCollector
+from homemon.agent.desktop_host import DesktopHost, lan_addresses
 from homemon.agent.runner import run
 from homemon.agent.windows import WindowsCollector
 
@@ -50,12 +53,12 @@ def parse_code(text: str) -> tuple[str, str]:
 
 def create_shortcut() -> None:
     if not getattr(sys, "frozen", False):
-        raise ValueError("Open the downloaded HomeMon Agent app to create a shortcut.")
+        raise ValueError("Open the downloaded HomeMon app to create a shortcut.")
     target = str(Path(sys.executable).resolve())
     if platform.system() == "Windows":
         script = (
             "$shell=New-Object -ComObject WScript.Shell;"
-            "$path=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'HomeMon Agent.lnk';"
+            "$path=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'HomeMon.lnk';"
             "$link=$shell.CreateShortcut($path);"
             "$link.TargetPath=$env:HOMEMON_SHORTCUT_TARGET;$link.Save()"
         )
@@ -75,7 +78,7 @@ def create_shortcut() -> None:
         "\\", "\\\\"
     )
     content = (
-        "[Desktop Entry]\nType=Application\nName=HomeMon Agent\n"
+        "[Desktop Entry]\nType=Application\nName=HomeMon\n"
         f'Exec="{escaped}"\nIcon=utilities-system-monitor\nTerminal=false\n'
     )
     directory = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
@@ -101,143 +104,369 @@ def main() -> None:
     directory = data_dir()
     identity = directory / "joined.json"
     ca = directory / "pair-ca.pem"
-    events: queue.SimpleQueue[tuple[str, bool]] = queue.SimpleQueue()
-    stop = threading.Event()
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    bundled = (
+        Path(frozen_root) if frozen_root else Path(__file__).resolve().parents[3]
+    ) / "host-stack"
+    host = DesktopHost(directory / "host", bundled)
     root = tk.Tk()
-    root.title("HomeMon Agent")
-    root.minsize(450, 245)
-    root.columnconfigure(0, weight=1)
-    frame = ttk.Frame(root, padding=24)
-    frame.grid(sticky="nsew")
-    frame.columnconfigure(0, weight=1)
-    ttk.Label(frame, text="HomeMon Agent", font=("TkDefaultFont", 16, "bold")).grid(
-        row=0, sticky="w"
+    root.title("HomeMon")
+    root.geometry("620x470")
+    root.minsize(560, 430)
+
+    background, ink, muted, card = "#f3f3ec", "#202822", "#505c53", "#ffffff"
+    accent, hover, border = "#245441", "#1a4131", "#bdc9bd"
+    root.configure(background=background)
+    font.nametofont("TkDefaultFont").configure(size=11)
+    font.nametofont("TkTextFont").configure(size=11)
+    title_font = font.nametofont("TkDefaultFont").copy()
+    title_font.configure(size=23, weight="bold")
+    brand_font = title_font.copy()
+    brand_font.configure(size=13)
+    style = ttk.Style(root)
+    style.theme_use("clam")
+    style.configure("TFrame", background=background)
+    style.configure("TLabel", background=background, foreground=ink)
+    style.configure("Muted.TLabel", foreground=muted)
+    style.configure("Title.TLabel", font=title_font)
+    style.configure("Card.TFrame", background=card)
+    style.configure("Card.TLabel", background=card, foreground=muted)
+    style.configure(
+        "TButton", background=card, foreground=ink, bordercolor=border, padding=(14, 9)
     )
-    ttk.Label(
-        frame, text="Paste the connection code from your server’s Find devices page."
-    ).grid(row=1, sticky="w", pady=(12, 5))
-    code = ttk.Entry(frame, width=52)
-    code.grid(row=2, sticky="ew")
-    status = tk.StringVar(value="Ready to connect")
-    ttk.Label(frame, textvariable=status, wraplength=410).grid(
-        row=4, sticky="w", pady=(12, 0)
+    style.map("TButton", background=[("active", "#e2ebe3")])
+    style.configure(
+        "Primary.TButton", background=accent, foreground="#ffffff", bordercolor=accent
     )
-    threaded: threading.Thread | None = None
+    style.map(
+        "Primary.TButton",
+        background=[("disabled", "#d8ded8"), ("active", hover)],
+        foreground=[("disabled", muted)],
+    )
+    style.configure("TEntry", padding=9, fieldbackground=card, bordercolor=border)
+    style.configure("TCombobox", padding=8, fieldbackground=card, bordercolor=border)
 
-    def notify(message: str) -> None:
-        events.put((message, False))
-
-    def work(connection: tuple[str, str] | None) -> None:
-        try:
-            if connection is not None:
-                pairing.bootstrap(
-                    *connection,
-                    identity_path=identity,
-                    ca_path=ca,
-                    status=notify,
-                    stop=stop,
-                )
-            joined = json.loads(identity.read_text(encoding="utf-8"))
-            device_id = str(UUID(joined["id"]))
-            notify("Waiting for the server to accept the first sample…")
-            run(
-                joined["url"],
-                device_id,
-                joined["token"],
-                directory / f"agent-{device_id}.db",
-                10,
-                1440,
-                stop=stop,
-                on_status=notify,
-                transport_security=ssl.create_default_context(cafile=str(ca)),
-            )
-            events.put(("Stopped", True))
-        except httpx.HTTPStatusError as exc:
-            events.put((f"Pairing failed · HTTP {exc.response.status_code}", True))
-        except httpx.RequestError:
-            events.put(
-                (
-                    "Cannot reach the server. Check the connection code and your network.",
-                    True,
-                )
-            )
-        except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
-            events.put((f"Could not connect · {exc}", True))
-
-    def connect() -> None:
-        nonlocal threaded
-        if threaded is not None and threaded.is_alive():
-            return
-        try:
-            connection = None if identity.exists() else parse_code(code.get())
-        except ValueError as exc:
-            status.set(str(exc))
-            return
-        stop.clear()
-        connect_button.state(["disabled"])
-        forget_button.state(["disabled"])
-        code.state(["disabled"])
-        status.set("Connecting…")
-        threaded = threading.Thread(target=work, args=(connection,), daemon=True)
-        threaded.start()
-
-    def forget() -> None:
-        if not messagebox.askyesno(
-            "Change server",
-            "Forget this connection? You’ll need a new approval to connect again.",
-        ):
-            return
-        try:
-            identity.unlink(missing_ok=True)
-        except OSError as exc:
-            status.set(f"Could not clear the connection · {exc}")
-            return
-        forget_button.state(["disabled"])
-        code.state(["!disabled"])
-        code.delete(0, tk.END)
-        code.focus_set()
-        status.set("Ready to connect")
+    shell = ttk.Frame(root, padding=(30, 22))
+    shell.pack(fill="both", expand=True)
+    header = ttk.Frame(shell)
+    header.pack(fill="x")
+    ttk.Label(header, text="HomeMon", font=brand_font).pack(side="left")
+    ttk.Button(header, text="Create shortcut", command=lambda: shortcut()).pack(
+        side="right"
+    )
+    body = ttk.Frame(shell)
+    body.pack(fill="both", expand=True, pady=(22, 0))
+    status = tk.StringVar()
+    ttk.Label(shell, textvariable=status, style="Muted.TLabel", wraplength=485).pack(
+        fill="x", pady=(12, 0)
+    )
+    events: queue.SimpleQueue[tuple[str, object]] = queue.SimpleQueue()
+    stop = threading.Event()
+    worker: threading.Thread | None = None
+    controls: list[ttk.Widget] = []
+    dashboard = ""
+    host_running = False
+    host_actions: ttk.Frame | None = None
+    current = ""
+    close_after_work = False
 
     def shortcut() -> None:
         try:
             create_shortcut()
-            status.set(
-                "Shortcut created. On Linux, look for HomeMon Agent in your app menu."
-            )
+            status.set("Shortcut created.")
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
-            status.set(f"Could not create shortcut · {exc}")
+            status.set(str(exc))
 
-    buttons = ttk.Frame(frame)
-    buttons.grid(row=3, sticky="w", pady=(10, 0))
-    connect_button = ttk.Button(buttons, text="Connect", command=connect)
-    connect_button.pack(side="left")
-    ttk.Button(buttons, text="Stop", command=stop.set).pack(side="left", padx=5)
-    ttk.Button(buttons, text="Create shortcut", command=shortcut).pack(side="left")
-    forget_button = ttk.Button(buttons, text="Change server", command=forget)
-    forget_button.pack(side="left", padx=(5, 0))
-    forget_button.state(["!disabled"] if identity.exists() else ["disabled"])
+    def notify(message: str) -> None:
+        events.put(("status", message))
+
+    def set_busy(busy: bool) -> None:
+        for control in controls:
+            control.state(["disabled"] if busy else ["!disabled"])
+
+    def start_job(job: Callable[[], None]) -> None:
+        nonlocal worker
+        if worker is not None and worker.is_alive():
+            return
+        stop.clear()
+        set_busy(True)
+
+        def task() -> None:
+            try:
+                job()
+            except httpx.HTTPStatusError as exc:
+                notify(f"The server returned HTTP {exc.response.status_code}.")
+            except httpx.RequestError:
+                notify("Cannot reach the server. Check your network and try again.")
+            except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+                notify(str(exc))
+            finally:
+                events.put(("finished", None))
+
+        worker = threading.Thread(target=task, daemon=True)
+        worker.start()
+
+    def panel(page: str, title: str, description: str) -> None:
+        nonlocal current, host_actions
+        current = page
+        host_actions = None
+        controls.clear()
+        for child in body.winfo_children():
+            child.destroy()
+        status.set("")
+        ttk.Label(body, text=title, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(body, text=description, style="Muted.TLabel", wraplength=480).pack(
+            anchor="w", pady=(5, 18)
+        )
+
+    def home() -> None:
+        panel("home", "Set up HomeMon", "Choose what this computer should do.")
+        for title, description, action in (
+            (
+                "Host a dashboard",
+                "Collect readings from this computer and your other devices.",
+                host_page,
+            ),
+            (
+                "Connect this device",
+                "Send this computer's readings to a HomeMon host.",
+                device_page,
+            ),
+        ):
+            row = ttk.Frame(body, style="Card.TFrame", padding=(14, 10))
+            row.pack(fill="x", pady=(0, 9))
+            ttk.Button(row, text=title, command=action).pack(side="left", padx=(0, 12))
+            ttk.Label(row, text=description, style="Card.TLabel", wraplength=262).pack(
+                side="left", fill="x"
+            )
+
+    def back_button(parent: ttk.Frame) -> ttk.Button:
+        button = ttk.Button(parent, text="Back", command=home)
+        button.pack(side="left")
+        controls.append(button)
+        return button
+
+    def device_page() -> None:
+        paired = identity.exists()
+        panel(
+            "device",
+            "Connect this device",
+            "Send hardware readings to your HomeMon dashboard.",
+        )
+        entry = ttk.Entry(body)
+        if not paired:
+            ttk.Label(body, text="Connection code").pack(anchor="w", pady=(0, 4))
+            entry.pack(fill="x")
+            ttk.Label(
+                body,
+                text="Copy it from Find devices on the host dashboard.",
+                style="Muted.TLabel",
+            ).pack(anchor="w", pady=(5, 0))
+            entry.focus_set()
+            controls.append(entry)
+
+        def connect() -> None:
+            try:
+                connection = None if identity.exists() else parse_code(entry.get())
+            except ValueError as exc:
+                status.set(str(exc))
+                return
+
+            def report() -> None:
+                if connection:
+                    pairing.bootstrap(
+                        *connection,
+                        identity_path=identity,
+                        ca_path=ca,
+                        status=notify,
+                        stop=stop,
+                    )
+                saved = json.loads(identity.read_text(encoding="utf-8"))
+                device_id = str(UUID(saved["id"]))
+                notify("Waiting for the first reading...")
+                run(
+                    saved["url"],
+                    device_id,
+                    saved["token"],
+                    directory / f"agent-{device_id}.db",
+                    10,
+                    1440,
+                    stop=stop,
+                    on_status=notify,
+                    transport_security=ssl.create_default_context(cafile=str(ca)),
+                )
+                notify("Reporting paused.")
+
+            status.set("Connecting...")
+            start_job(report)
+
+        def forget() -> None:
+            if messagebox.askyesno(
+                "Change server", "Forget the saved connection and pair again?"
+            ):
+                try:
+                    identity.unlink(missing_ok=True)
+                except OSError as exc:
+                    status.set(str(exc))
+                    return
+                device_page()
+
+        actions = ttk.Frame(body)
+        actions.pack(fill="x", pady=(16, 0))
+        back_button(actions)
+        connect_button = ttk.Button(
+            actions,
+            text="Resume reporting" if paired else "Connect",
+            style="Primary.TButton",
+            command=connect,
+        )
+        connect_button.pack(side="left", padx=8)
+        controls.append(connect_button)
+        ttk.Button(actions, text="Pause", command=stop.set).pack(side="left")
+        if paired:
+            forget_button = ttk.Button(actions, text="Change server", command=forget)
+            forget_button.pack(side="right")
+            controls.append(forget_button)
+        else:
+            entry.bind("<Return>", lambda _: connect())
+
+    def host_page() -> None:
+        nonlocal host_actions
+        panel(
+            "host",
+            "Host a dashboard",
+            "HomeMon runs the server in Docker and opens the dashboard in your browser.",
+        )
+        ttk.Label(body, text="Network address").pack(anchor="w", pady=(0, 4))
+        local = "This computer only"
+        interfaces = lan_addresses()
+        address = tk.StringVar(value=interfaces[0] if interfaces else local)
+        picker = ttk.Combobox(
+            body, textvariable=address, values=[*interfaces, local], state="readonly"
+        )
+        picker.pack(fill="x")
+        controls.append(picker)
+        ttk.Label(
+            body,
+            text="Choose the address other devices use to reach this computer.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(5, 0))
+        host_actions = ttk.Frame(body)
+        host_actions.pack(fill="x", pady=(16, 0))
+        back_button(host_actions)
+
+        def launch() -> None:
+            selected = address.get()
+            if not bundled.joinpath("version").is_file():
+                status.set(
+                    "The server files are missing. Extract or download the complete HomeMon app."
+                )
+                return
+
+            def start() -> None:
+                url = host.start("" if selected == local else selected, notify)
+                events.put(("open", url))
+                host.report(
+                    stop,
+                    lambda message: notify(
+                        "Dashboard ready. This computer is reporting."
+                        if message.startswith("Connected")
+                        else message
+                    ),
+                )
+
+            start_job(start)
+
+        start_button = ttk.Button(
+            host_actions, text="Start server", style="Primary.TButton", command=launch
+        )
+        start_button.pack(side="left", padx=8)
+        controls.append(start_button)
+        ttk.Button(
+            host_actions, text="Open dashboard", command=lambda: open_dashboard()
+        ).pack(side="left")
+        ttk.Button(host_actions, text="Stop server", command=lambda: stop_host()).pack(
+            side="right"
+        )
+
+    def open_dashboard() -> None:
+        nonlocal dashboard
+        try:
+            dashboard = dashboard or host.dashboard_url()
+        except (OSError, ValueError, KeyError):
+            status.set("Start the server before opening its dashboard.")
+            return
+        webbrowser.open(dashboard)
+
+    def stop_host() -> None:
+        nonlocal close_after_work
+        if worker is not None and worker.is_alive():
+            if not host_running:
+                status.set(
+                    "Wait for Docker to finish starting before stopping the server."
+                )
+                return
+            stop.set()
+            close_after_work = True
+            return
+
+        def shutdown() -> None:
+            notify("Stopping server...")
+            host.stop()
+            events.put(("stopped", None))
+            notify("Server stopped. Your readings are saved.")
+
+        start_job(shutdown)
 
     def tick() -> None:
+        nonlocal dashboard, host_running, close_after_work
         while True:
             try:
-                message, finished = events.get_nowait()
+                kind, value = events.get_nowait()
             except queue.Empty:
                 break
-            status.set(message)
-            if finished:
-                connect_button.state(["!disabled"])
-                forget_button.state(
-                    ["!disabled"] if identity.exists() else ["disabled"]
-                )
-                code.state(["!disabled"] if not identity.exists() else ["disabled"])
-        root.after(125, tick)
+            if kind == "status":
+                status.set(str(value).replace("…", "...").replace(" · ", " - "))
+            elif kind == "open":
+                host_running = True
+                dashboard = str(value)
+                open_dashboard()
+            elif kind == "stopped":
+                dashboard = ""
+                host_running = False
+            elif kind == "finished":
+                set_busy(False)
+                if current == "device" and identity.exists() and len(controls) > 2:
+                    previous = status.get()
+                    device_page()
+                    status.set(previous)
+                if close_after_work:
+                    close_after_work = False
+                    root.after(100, stop_host)
+        root.after(120, tick)
 
     def close() -> None:
+        if (
+            current == "host"
+            and worker is not None
+            and worker.is_alive()
+            and not host_running
+        ):
+            status.set("Wait for Docker to finish before closing HomeMon.")
+            return
         stop.set()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", close)
+    home()
     if "--self-test" in sys.argv:
+        assert bundled.joinpath("version").is_file(), "Missing bundled server files"
+        assert bundled.joinpath("src/homemon/web/static/index.html").is_file()
+        assert bundled.joinpath("migrations").is_dir()
+        root.update()
+        host_page()
+        root.update()
+        device_page()
         root.update()
         assert parse_code("https://127.0.0.1:8443 " + "a" * 64)[1] == "a" * 64
         collector = (
@@ -252,9 +481,7 @@ def main() -> None:
             assert sample.readings[key].value is not None, key
         root.destroy()
         return
-    if identity.exists():
-        root.after(0, connect)
-    root.after(125, tick)
+    root.after(120, tick)
     root.mainloop()
 
 

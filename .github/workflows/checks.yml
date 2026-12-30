@@ -155,34 +155,38 @@ jobs:
           enable-cache: true
       - run: uv python install 3.12 && uv sync --locked --no-dev --python 3.12
       - run: uv pip install pyinstaller==6.17.0
+      - run: uv run --no-sync python scripts/stage-desktop-host.py host-stack
       - name: Build Linux app
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2
           python_lib="$(uv run --no-sync python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
-          LD_LIBRARY_PATH="$python_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" uv run --no-sync pyinstaller --onefile --windowed --name HomeMon-Agent --distpath desktop-dist src/homemon/agent/desktop.py
+          LD_LIBRARY_PATH="$python_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" uv run --no-sync pyinstaller --onefile --windowed --name HomeMon --add-data host-stack:host-stack --distpath desktop-dist src/homemon/agent/desktop.py
       - name: Build Windows app
         if: runner.os == 'Windows'
-        run: uv run --no-sync pyinstaller --onefile --windowed --name HomeMon-Agent --distpath desktop-dist src/homemon/agent/desktop.py
+        run: uv run --no-sync pyinstaller --onefile --windowed --name HomeMon --add-data host-stack:host-stack --distpath desktop-dist src/homemon/agent/desktop.py
       - name: Test and archive Linux app
         if: runner.os == 'Linux'
         run: |
-          bash scripts/check-desktop-linux.sh desktop-dist/HomeMon-Agent
-          tar -czf homemon-agent-linux-x64.tar.gz -C desktop-dist HomeMon-Agent
+          bash scripts/check-desktop-linux.sh desktop-dist/HomeMon
+          tar -czf homemon-linux-x64.tar.gz -C desktop-dist HomeMon
+      - name: Host the bundled dashboard and verify local telemetry
+        if: runner.os == 'Linux'
+        run: uv run --no-sync python scripts/desktop-host-smoke.py host-stack
       - name: Test and archive Windows app
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $app = Start-Process -FilePath (Resolve-Path desktop-dist/HomeMon-Agent.exe) -ArgumentList '--self-test' -PassThru -Wait
+          $app = Start-Process -FilePath (Resolve-Path desktop-dist/HomeMon.exe) -ArgumentList '--self-test' -PassThru -Wait
           if ($app.ExitCode -ne 0) { exit $app.ExitCode }
-          Compress-Archive -Path desktop-dist/HomeMon-Agent.exe -DestinationPath homemon-agent-windows-x64.zip
+          Compress-Archive -Path desktop-dist/HomeMon.exe -DestinationPath homemon-windows-x64.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-${{ matrix.os }}
           path: |
-            homemon-agent-linux-x64.tar.gz
-            homemon-agent-windows-x64.zip
+            homemon-linux-x64.tar.gz
+            homemon-windows-x64.zip
           if-no-files-found: error
   desktop-linux-compatibility:
     needs: desktop
@@ -224,6 +228,6 @@ jobs:
             "$TEST_IMAGE" bash -ec '
               bash -ec "$1"
               work=$(mktemp -d)
-              tar -xzf /dist/homemon-agent-linux-x64.tar.gz -C "$work"
-              bash /check-desktop.sh "$work/HomeMon-Agent"
+              tar -xzf /dist/homemon-linux-x64.tar.gz -C "$work"
+              bash /check-desktop.sh "$work/HomeMon"
             ' bash "$INSTALL_TEST_DEPS"

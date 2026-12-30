@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-app=${1:?Pass the path to the extracted HomeMon-Agent executable}
+app=${1:?Pass the path to the extracted HomeMon executable}
 work=$(mktemp -d)
 xvfb_pid=
 cleanup() {
