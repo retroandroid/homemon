@@ -2,8 +2,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from homemon.agent import desktop, desktop_host, windows
+from homemon.agent import desktop, desktop_host, native_host, windows
 from homemon.agent.desktop_host import DesktopHost
+
+
+def test_ufw_rule_allows_only_the_serving_interface_and_private_subnet(monkeypatch):
+    monkeypatch.setattr(native_host.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(native_host.Path, "read_text", lambda _: "ENABLED=yes\n")
+    entry = SimpleNamespace(
+        family=native_host.socket.AF_INET,
+        address="192.168.68.111",
+        netmask="255.255.255.0",
+    )
+    monkeypatch.setattr(native_host.psutil, "net_if_addrs", lambda: {"enp7s0": [entry]})
+    assert native_host.ufw_lan_rule(entry.address, 8443) == (
+        "sudo ufw allow in on enp7s0 from 192.168.68.0/24 to 192.168.68.111 port 8443 proto tcp"
+    )
+    entry.netmask = "0.0.0.0"
+    assert native_host.ufw_lan_rule(entry.address, 8443) == ""
 
 
 def test_docker_socket_permission_error_explains_action(monkeypatch, tmp_path):

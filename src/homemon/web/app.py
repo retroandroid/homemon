@@ -38,7 +38,11 @@ class Pairing:
 
 
 def create_app(
-    url: str, token: str, *, pairing: tuple[str, str, str] | None = None
+    url: str,
+    token: str,
+    *,
+    pairing: tuple[str, str, str] | None = None,
+    firewall_rule: str = "",
 ) -> FastAPI:
     validate_url(url)
     if not token:
@@ -153,6 +157,7 @@ def create_app(
                 "ca_sha256": pairing[2]
                 if pairing
                 else os.getenv("HOMEMON_PAIR_CA_SHA256", ""),
+                **({"firewall_rule": firewall_rule} if firewall_rule else {}),
             },
             headers=HEADERS,
         )

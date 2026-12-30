@@ -4,6 +4,8 @@
   const first = el("first-role");
   const discovery = el("discovery");
   const status = el("discovery-status");
+  let lastWaiting = null;
+  let refreshing = false;
   let setupKey = "";
   const supplied = new URLSearchParams(location.hash.slice(1)).get("setup");
   try {
@@ -29,8 +31,14 @@
     return response.json();
   }
   async function scan() {
+    if (refreshing || !discovery.open) return;
+    refreshing = true;
     try {
       const waiting = await request("/data/pairings");
+      if (!discovery.open) return;
+      const snapshot = JSON.stringify(waiting);
+      if (snapshot === lastWaiting) return;
+      lastWaiting = snapshot;
       const entries = waiting.map(device => {
         const row = document.createElement("div");
         const label = document.createElement("strong");
@@ -47,7 +55,7 @@
             await scan();
             status.textContent = "Approved. The device will start sending readings.";
           } catch (error) {
-            status.textContent = error.message === "401" ? "Open the private link from ./start dashboard." : "Could not approve. Check that the pairing page is still open.";
+            status.textContent = error.message === "401" ? "Open the dashboard from the HomeMon launcher to approve devices." : "Could not approve. Check that the pairing page is still open.";
           } finally {
             approve.disabled = false;
           }
@@ -59,19 +67,37 @@
       status.textContent = entries.length ? "Approve the device you recognize." : "No devices are waiting.";
     } catch {
       status.textContent = "The HomeMon server could not be reached.";
+      lastWaiting = null;
+    } finally {
+      refreshing = false;
     }
   }
   el("find-devices").onclick = async () => {
     discovery.showModal();
+    lastWaiting = null;
+    el("discovered").replaceChildren();
+    el("lan-firewall").hidden = true;
     el("pair-url").value = "Start HomeMon in LAN mode to get a connection code.";
     try {
       const link = await request("/data/pairing-link");
+      if (link.firewall_rule) {
+        el("lan-firewall-command").value = link.firewall_rule;
+        el("lan-firewall").hidden = false;
+      }
       if (link.url && /^[a-f0-9]{64}$/.test(link.ca_sha256)) {
         el("pair-url").value = new URL(link.url).origin + " " + link.ca_sha256;
       }
     } catch { /* loopback fallback */ }
     if (discovery.open) await scan();
   };
+  el("copy-lan-firewall").onclick = async () => {
+    const field = el("lan-firewall-command");
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = "Firewall rule copied.";
+    } catch { field.select(); }
+  };
+  setInterval(scan, 2500);
   el("copy-pair-code").onclick = async () => {
     const field = el("pair-url");
     if (!field.value.startsWith("https://")) return;

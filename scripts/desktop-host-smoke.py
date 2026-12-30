@@ -104,7 +104,7 @@ with TemporaryDirectory(prefix="homemon-desktop-smoke-") as directory:
         assert len(devices) == (2 if addresses else 1)
         assert all(device["latest"] for device in devices)
         host.stop()
-        restarted, _ = urldefrag(host.start("", print))
+        restarted, _ = urldefrag(host.start(addresses[0] if addresses else "", print))
         restored = (
             httpx.get(
                 restarted + "data/devices",
@@ -117,6 +117,17 @@ with TemporaryDirectory(prefix="homemon-desktop-smoke-") as directory:
         assert {device["id"] for device in restored} == {
             device["id"] for device in devices
         }
+        if addresses:
+            restored_link = (
+                httpx.get(
+                    restarted + "data/pairing-link",
+                    headers={"X-HomeMon-Dashboard": "1"},
+                    timeout=10,
+                )
+                .raise_for_status()
+                .json()
+            )
+            assert restored_link == link
         print(
             "Desktop host dashboard received telemetry and retained it after restart."
         )

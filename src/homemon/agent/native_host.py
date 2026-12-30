@@ -4,17 +4,21 @@ import asyncio
 import hashlib
 import json
 import os
+import platform
 import re
 import secrets
+import shlex
 import socket
 import sqlite3
 from collections.abc import Callable
+from ipaddress import IPv4Network
 from pathlib import Path
 from threading import Event, Thread
 from typing import Any
 from uuid import UUID
 
 import httpx
+import psutil
 import uvicorn
 from alembic import command
 from alembic.config import Config
@@ -23,7 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from homemon.agent.desktop_host import private_address
+from homemon.agent.desktop_host import PRIVATE_RANGES, private_address
 from homemon.agent.desktop_tls import desktop_certificate
 from homemon.agent.local_host import enroll
 from homemon.agent.pairing import store
@@ -111,6 +115,36 @@ def listen(address: str, port: int) -> socket.socket:
         listener.close()
         raise
     return listener
+
+
+def ufw_lan_rule(address: str, port: int) -> str:
+    """Suggest a rule only for the private subnet on the listening interface."""
+    if platform.system() != "Linux" or not address:
+        return ""
+    try:
+        configuration = Path("/etc/ufw/ufw.conf").read_text()
+    except OSError:
+        return ""
+    if not re.search(r"^ENABLED\s*=\s*yes\s*$", configuration, re.MULTILINE):
+        return ""
+    for interface, entries in psutil.net_if_addrs().items():
+        for entry in entries:
+            if (
+                entry.family != socket.AF_INET
+                or entry.address != address
+                or not entry.netmask
+            ):
+                continue
+            try:
+                network = IPv4Network((address, entry.netmask), strict=False)
+            except ValueError:
+                return ""
+            if any(network.subnet_of(private) for private in PRIVATE_RANGES):
+                return (
+                    f"sudo ufw allow in on {shlex.quote(interface)} from {network} "
+                    f"to {address} port {port} proto tcp"
+                )
+    return ""
 
 
 class NativeHost:
@@ -203,7 +237,12 @@ class NativeHost:
                 if address:
                     try:
                         listener = listen(address, int(state.get("lan_port", 8443)))
-                    except OSError:
+                    except OSError as exc:
+                        if "lan_port" in state:
+                            raise ValueError(
+                                f"Cannot open {address}:{state['lan_port']}. Check that the address is still assigned "
+                                "and no other app is using HomeMon's port."
+                            ) from exc
                         try:
                             listener = listen(address, 0)
                         except OSError as exc:
@@ -221,6 +260,9 @@ class NativeHost:
                         f"https://{address}:{state['lan_port']}/pair" if ca else "",
                         hashlib.sha256(ca).hexdigest() if ca else "",
                     ),
+                    firewall_rule=ufw_lan_rule(address, int(state["lan_port"]))
+                    if ca
+                    else "",
                 )
                 self._servers = [
                     self._server(
