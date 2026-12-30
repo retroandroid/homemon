@@ -2,8 +2,23 @@ from types import SimpleNamespace
 
 import pytest
 
-from homemon.agent import desktop, windows
+from homemon.agent import desktop, desktop_host, windows
 from homemon.agent.desktop_host import DesktopHost
+
+
+def test_docker_socket_permission_error_explains_action(monkeypatch, tmp_path):
+    host = DesktopHost(tmp_path / "host", tmp_path / "bundle")
+    message = "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock"
+    monkeypatch.setattr(
+        desktop_host.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr=message
+        ),
+    )
+    with pytest.raises(ValueError, match="Your account cannot access Docker"):
+        host._docker(["info"])
+    assert (host.state / "docker-error.log").read_text() == message
 
 
 def test_desktop_host_reuses_secrets_and_sets_lan_fingerprint(monkeypatch, tmp_path):

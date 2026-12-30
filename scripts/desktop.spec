@@ -4,7 +4,15 @@ from pathlib import Path
 root = Path(SPECPATH).parent
 a = Analysis(
     [str(root / "src/homemon/agent/desktop.py")],
-    datas=[(str(root / "host-stack"), "host-stack")],
+    datas=[
+        (str(root / "host-stack"), "host-stack"),
+        (str(root / "src/homemon/web/static"), "homemon/web/static"),
+    ],
+    hiddenimports=[
+        "uvicorn.loops.asyncio", "uvicorn.protocols.http.h11_impl",
+        "uvicorn.lifespan.on", "uvicorn.lifespan.off",
+        "sqlalchemy.dialects.sqlite.pysqlite",
+    ],
 )
 if sys.platform.startswith("linux"):
     # Keep the desktop's font stack and its transitive libraries together.

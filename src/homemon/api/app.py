@@ -62,8 +62,15 @@ def reserve_report(device: Device, now: datetime) -> int:
     return 0
 
 
-def db() -> Iterator[DBSession]:
+def db(request: Request) -> Iterator[DBSession]:
     with Session() as session:
+        if (
+            request.method in {"POST", "PUT", "DELETE"}
+            and session.get_bind().dialect.name == "sqlite"
+        ):
+            # SQLite ignores SELECT FOR UPDATE. Reserve its writer lock before
+            # reading any device credentials or updating the reporting budget.
+            session.execute(text("BEGIN IMMEDIATE"))
         yield session
 
 

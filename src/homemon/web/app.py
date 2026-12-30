@@ -37,7 +37,9 @@ class Pairing:
     credentials: dict[str, Any] | None = None
 
 
-def create_app(url: str, token: str) -> FastAPI:
+def create_app(
+    url: str, token: str, *, pairing: tuple[str, str, str] | None = None
+) -> FastAPI:
     validate_url(url)
     if not token:
         raise ValueError("Set HOMEMON_ADMIN_TOKEN before opening the browser dashboard")
@@ -147,8 +149,10 @@ def create_app(url: str, token: str) -> FastAPI:
         check_browser(request)
         return JSONResponse(
             {
-                "url": os.getenv("HOMEMON_PAIR_URL", ""),
-                "ca_sha256": os.getenv("HOMEMON_PAIR_CA_SHA256", ""),
+                "url": pairing[1] if pairing else os.getenv("HOMEMON_PAIR_URL", ""),
+                "ca_sha256": pairing[2]
+                if pairing
+                else os.getenv("HOMEMON_PAIR_CA_SHA256", ""),
             },
             headers=HEADERS,
         )
@@ -174,7 +178,7 @@ def create_app(url: str, token: str) -> FastAPI:
         request: Request, key: str, authorization: str = Header(default="")
     ) -> JSONResponse:
         check_browser(request)
-        setup_key = os.getenv("HOMEMON_SETUP_KEY", "")
+        setup_key = pairing[0] if pairing else os.getenv("HOMEMON_SETUP_KEY", "")
         if not setup_key or not hmac.compare_digest(
             request.headers.get("x-homemon-setup", "").encode(), setup_key.encode()
         ):

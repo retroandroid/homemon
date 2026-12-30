@@ -16,6 +16,7 @@ import tkinter as tk
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from tkinter import font, messagebox, ttk
 from uuid import UUID
 
@@ -23,7 +24,8 @@ import httpx
 
 from homemon.agent import pairing
 from homemon.agent.collectors import LinuxCollector
-from homemon.agent.desktop_host import DesktopHost, lan_addresses
+from homemon.agent.desktop_host import lan_addresses
+from homemon.agent.native_host import NativeHost
 from homemon.agent.runner import run
 from homemon.agent.windows import WindowsCollector
 
@@ -106,10 +108,13 @@ def main() -> None:
     identity = directory / "joined.json"
     ca = directory / "pair-ca.pem"
     frozen_root = getattr(sys, "_MEIPASS", None)
-    bundled = (
-        Path(frozen_root) if frozen_root else Path(__file__).resolve().parents[3]
-    ) / "host-stack"
-    host = DesktopHost(directory / "host", bundled)
+    source_root = (
+        Path(frozen_root) / "host-stack"
+        if frozen_root
+        else Path(__file__).resolve().parents[3]
+    )
+    migrations = source_root / "migrations"
+    host = NativeHost(directory / "native-host", migrations)
     root = tk.Tk()
     root.title("HomeMon")
     root.geometry("640x470")
@@ -341,7 +346,7 @@ def main() -> None:
         panel(
             "host",
             "Host a dashboard",
-            "HomeMon runs the server in Docker and opens the dashboard in your browser.",
+            "Start HomeMon on this computer and open the dashboard in your browser.",
         )
         ttk.Label(body, text="Network address").pack(anchor="w", pady=(0, 4))
         local = "This computer only"
@@ -363,7 +368,7 @@ def main() -> None:
 
         def launch() -> None:
             selected = address.get()
-            if not bundled.joinpath("version").is_file():
+            if not migrations.joinpath("env.py").is_file():
                 status.set(
                     "The server files are missing. Extract or download the complete HomeMon app."
                 )
@@ -416,7 +421,7 @@ def main() -> None:
         if worker is not None and worker.is_alive():
             if not host_running:
                 status.set(
-                    "Wait for Docker to finish starting before stopping the server."
+                    "Wait for HomeMon to finish starting before stopping the server."
                 )
                 return
             stop.set()
@@ -465,7 +470,7 @@ def main() -> None:
             and worker.is_alive()
             and not host_running
         ):
-            status.set("Wait for Docker to finish before closing HomeMon.")
+            status.set("Wait for HomeMon to finish starting before closing it.")
             return
         stop.set()
         root.destroy()
@@ -473,9 +478,7 @@ def main() -> None:
     root.protocol("WM_DELETE_WINDOW", close)
     home()
     if "--self-test" in sys.argv:
-        assert bundled.joinpath("version").is_file(), "Missing bundled server files"
-        assert bundled.joinpath("src/homemon/web/static/index.html").is_file()
-        assert bundled.joinpath("migrations").is_dir()
+        assert migrations.joinpath("env.py").is_file(), "Missing bundled server files"
         assert title_font.measure("HomeMon") > brand_font.measure("HomeMon"), (
             "Desktop fonts cannot be scaled"
         )
@@ -495,6 +498,17 @@ def main() -> None:
             "storage.root.utilization",
         ):
             assert sample.readings[key].value is not None, key
+        with TemporaryDirectory(prefix="homemon-launch-test-") as temporary:
+            probe = NativeHost(Path(temporary), migrations)
+            try:
+                base = probe.start("", lambda _: None).split("#", 1)[0]
+                with httpx.Client(base_url=base, trust_env=False, timeout=5) as client:
+                    assert client.get("health/ready").raise_for_status().json() == {
+                        "status": "ready"
+                    }
+                    assert client.get("").raise_for_status().text
+            finally:
+                probe.stop()
         root.destroy()
         return
     root.after(120, tick)

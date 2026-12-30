@@ -3,7 +3,7 @@ name = "homemon"
 version = "0.1.0"
 description = "Read-only enrolled host monitoring over SSH"
 requires-python = ">=3.12,<3.15"
-dependencies = ["fastapi>=0.115", "uvicorn>=0.34", "sqlalchemy>=2.0", "psycopg[binary]>=3.2", "alembic>=1.14", "httpx>=0.28", "textual>=2.0", "psutil>=6.1", "prometheus-client>=0.21", "pydantic-settings>=2.7"]
+dependencies = ["cryptography>=51.0.1", "fastapi>=0.115", "uvicorn>=0.34", "sqlalchemy>=2.0", "psycopg[binary]>=3.2", "alembic>=1.14", "httpx>=0.28", "textual>=2.0", "psutil>=6.1", "prometheus-client>=0.21", "pydantic-settings>=2.7"]
 [project.scripts]
 homemon = "homemon.cli:main"
 [dependency-groups]

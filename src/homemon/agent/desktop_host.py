@@ -99,6 +99,20 @@ class DesktopHost:
                 if len(secret) > 24:
                     message = message.replace(secret, "[redacted]")
             store(self.state / "docker-error.log", message.encode("utf-8"))
+            detail = message.lower()
+            if args[0] == "info":
+                if "permission denied" in detail and "unix://" in detail:
+                    raise ValueError(
+                        "Your account cannot access Docker. Ask your administrator to "
+                        "enable Docker access, then sign out and sign back in."
+                    )
+                if "access is denied" in detail and "npipe://" in detail:
+                    raise ValueError(
+                        "Your account cannot access Docker Desktop. Check Docker "
+                        "Desktop permissions and reopen HomeMon."
+                    )
+                if "cannot connect to the docker daemon" in detail:
+                    raise ValueError("Start Docker, then click Start server again.")
             raise ValueError(
                 f"Docker could not finish. See {self.state / 'docker-error.log'}"
             )

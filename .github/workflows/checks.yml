@@ -171,9 +171,9 @@ jobs:
         run: |
           bash scripts/check-desktop-linux.sh desktop-dist/HomeMon
           tar -czf homemon-linux-x64.tar.gz -C desktop-dist HomeMon
-      - name: Host the bundled dashboard and verify local telemetry
+      - name: Host the dashboard without Docker and verify local and LAN telemetry
         if: runner.os == 'Linux'
-        run: uv run --no-sync python scripts/desktop-host-smoke.py host-stack
+        run: uv run --no-sync python scripts/desktop-host-smoke.py host-stack/migrations
       - name: Test and archive Windows app
         if: runner.os == 'Windows'
         shell: pwsh

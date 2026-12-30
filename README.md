@@ -23,12 +23,16 @@ and Arch-based desktops such as CachyOS.
 
 ## Host a dashboard
 
-Install and start Docker Desktop with Linux containers on Windows, or Docker
-Engine with Compose on Linux. Open HomeMon, select **Host a dashboard**, and
-click **Start server**. The first start downloads the Docker dependencies.
+Open HomeMon, select **Host a dashboard**, and click **Start server**. The
+desktop host runs under your account without Docker or administrator access.
 HomeMon opens the browser dashboard and starts collecting this computer's
-readings. Choose **This computer only** if you don't want to connect other devices.
-Use **Stop server** to stop the containers and keep your history.
+readings. Select a LAN address to pair other devices, or use **This computer
+only** for local monitoring. Keep the app open while hosting. **Stop server**
+saves your history in the app's user data folder.
+
+Existing Docker hosts can continue using the checkout and `./start lan`.
+The desktop host uses its own local database, so devices moving from a Docker
+host need one approval on the desktop host.
 
 ## Connect a device
 
