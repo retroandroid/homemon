@@ -7,10 +7,14 @@ a = Analysis(
     datas=[(str(root / "host-stack"), "host-stack")],
 )
 if sys.platform.startswith("linux"):
-    # Use the desktop's font stack and its matching configuration.
+    # Keep the desktop's font stack and its transitive libraries together.
+    system_font_libraries = (
+        "libfontconfig.so", "libfreetype.so", "libexpat.so",
+        "libpng16.so", "libbrotli", "libz.so",
+    )
     a.binaries = [
         entry for entry in a.binaries
-        if not entry[0].startswith(("libfontconfig.so", "libfreetype.so"))
+        if not entry[0].startswith(system_font_libraries)
     ]
     # The Linux build links Ubuntu's Tcl/Tk libraries. Keep their scripts
     # together with those libraries, since patch releases check exact versions.
