@@ -58,9 +58,12 @@ class LanRule:
             "tcp",
         ]
 
+    def windows_rule_name(self) -> str:
+        return f"HomeMon-LAN-{self.address}-{self.subnet.network_address}-{self.subnet.prefixlen}-{self.port}"
+
     def windows_script(self) -> str:
         # Only parsed addresses and the numeric port are interpolated into this script.
-        name = f"HomeMon-LAN-{self.address}-{self.subnet.network_address}-{self.subnet.prefixlen}-{self.port}"
+        name = self.windows_rule_name()
         endpoint = (
             f"localip={self.address} remoteip={self.subnet} localport={self.port}"
         )
