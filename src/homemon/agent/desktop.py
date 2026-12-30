@@ -19,6 +19,7 @@ from uuid import UUID
 import httpx
 
 from homemon.agent import pairing
+from homemon.agent.collectors import LinuxCollector
 from homemon.agent.runner import run
 from homemon.agent.windows import WindowsCollector
 
@@ -239,8 +240,16 @@ def main() -> None:
     if "--self-test" in sys.argv:
         root.update()
         assert parse_code("https://127.0.0.1:8443 " + "a" * 64)[1] == "a" * 64
-        if platform.system() == "Windows":
-            WindowsCollector().collect()
+        collector = (
+            WindowsCollector() if platform.system() == "Windows" else LinuxCollector()
+        )
+        sample = collector.collect()
+        for key in (
+            "cpu.utilization",
+            "memory.utilization",
+            "storage.root.utilization",
+        ):
+            assert sample.readings[key].value is not None, key
         root.destroy()
         return
     if identity.exists():

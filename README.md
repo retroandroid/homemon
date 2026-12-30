@@ -18,6 +18,10 @@ Download the **HomeMon Agent** archive for Windows or Linux from the GitHub
 Actions build artifacts or a tagged release. Extract it and double-click
 **HomeMon-Agent**.
 
+Use `homemon-agent-linux-x64.tar.gz` on 64-bit Linux desktops with glibc 2.35
+or newer and X11 or XWayland. One archive covers Ubuntu 22.04+, Debian 12+,
+Linux Mint 21+, Fedora 43+, and Arch-based desktops such as CachyOS.
+
 1. In **Find devices** on the main host, copy the connection code.
 2. Paste it into **HomeMon Agent** and click **Connect**.
 3. Approve the matching code on the main host.

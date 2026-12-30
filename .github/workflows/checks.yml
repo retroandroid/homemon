@@ -155,14 +155,20 @@ jobs:
           enable-cache: true
       - run: uv python install 3.12 && uv sync --locked --no-dev --python 3.12
       - run: uv pip install pyinstaller==6.17.0
-      - name: Build windowed app
+      - name: Build Linux app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2
+          python_lib="$(uv run --no-sync python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
+          LD_LIBRARY_PATH="$python_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" uv run --no-sync pyinstaller --onefile --windowed --name HomeMon-Agent --distpath desktop-dist src/homemon/agent/desktop.py
+      - name: Build Windows app
+        if: runner.os == 'Windows'
         run: uv run --no-sync pyinstaller --onefile --windowed --name HomeMon-Agent --distpath desktop-dist src/homemon/agent/desktop.py
       - name: Test and archive Linux app
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth
-          xvfb-run -a desktop-dist/HomeMon-Agent --self-test
+          bash scripts/check-desktop-linux.sh desktop-dist/HomeMon-Agent
           tar -czf homemon-agent-linux-x64.tar.gz -C desktop-dist HomeMon-Agent
       - name: Test and archive Windows app
         if: runner.os == 'Windows'
@@ -178,3 +184,46 @@ jobs:
             homemon-agent-linux-x64.tar.gz
             homemon-agent-windows-x64.zip
           if-no-files-found: error
+  desktop-linux-compatibility:
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: Ubuntu 24.04
+            image: ubuntu:24.04
+            install: apt-get update -qq && apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2
+          - distro: Debian 12
+            image: debian:12-slim
+            install: apt-get update -qq && apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2
+          - distro: Fedora 43
+            image: fedora:43
+            install: dnf install -y xorg-x11-server-Xvfb dejavu-sans-fonts libXft tar gzip
+          - distro: Arch Linux
+            image: archlinux:base
+            install: pacman -Syu --noconfirm --needed xorg-server-xvfb ttf-dejavu libxft tar gzip
+    name: Linux desktop / ${{ matrix.distro }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: desktop-ubuntu-22.04
+          path: desktop-dist
+      - name: Run the same archive on a clean Linux distribution
+        env:
+          TEST_IMAGE: ${{ matrix.image }}
+          INSTALL_TEST_DEPS: ${{ matrix.install }}
+        run: |
+          docker run --rm \
+            --mount "type=bind,src=$PWD/desktop-dist,dst=/dist,readonly" \
+            --mount "type=bind,src=$PWD/scripts/check-desktop-linux.sh,dst=/check-desktop.sh,readonly" \
+            "$TEST_IMAGE" bash -ec '
+              bash -ec "$1"
+              work=$(mktemp -d)
+              tar -xzf /dist/homemon-agent-linux-x64.tar.gz -C "$work"
+              bash /check-desktop.sh "$work/HomeMon-Agent"
+            ' bash "$INSTALL_TEST_DEPS"
