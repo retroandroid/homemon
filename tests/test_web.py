@@ -5,6 +5,7 @@ from homemon.web import app as web
 
 def test_web_index_and_proxy_boundary(monkeypatch):
     calls = []
+    monkeypatch.setenv("HOMEMON_SETUP_KEY", "pairing-only")
 
     class Client:
         def __init__(self, *, timeout, headers):
@@ -86,7 +87,11 @@ def test_web_index_and_proxy_boundary(monkeypatch):
         assert (
             c.post(f"/data/pairings/{key}/approve", headers=browser).status_code == 401
         )
-        approved = c.post(f"/data/pairings/{key}/approve", headers=admin)
+        operator = {**browser, "X-HomeMon-Setup": "pairing-only"}
+        assert (
+            c.post("/data/enrollment", headers=operator, json=body).status_code == 401
+        )
+        approved = c.post(f"/data/pairings/{key}/approve", headers=operator)
         assert approved.json() == {"status": "approved"}
         assert c.get("/data/pairings", headers=browser).json() == []
         sender = {**browser, "Authorization": "Bearer " + paired["ticket"]}

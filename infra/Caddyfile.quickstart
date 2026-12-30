@@ -17,13 +17,18 @@ https://{$HOMEMON_TLS_HOST:localhost} {
     request_body {
         max_size 1MiB
     }
+    handle /pair/ca {
+        root * /data/caddy/pki/authorities/local
+        rewrite * /root.crt
+        file_server
+    }
     @pairing {
         path /pair /pair/request /pair/status/* /assets/pair.js /assets/dashboard.css
     }
     reverse_proxy @pairing api:8170 {
         header_up Host localhost
     }
-    @nonPairing not path /pair /pair/request /pair/status/* /assets/pair.js /assets/dashboard.css
+    @nonPairing not path /pair /pair/ca /pair/request /pair/status/* /assets/pair.js /assets/dashboard.css
     reverse_proxy @nonPairing api:8000 {
         transport http {
             dial_timeout 3s

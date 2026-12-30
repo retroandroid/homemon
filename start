@@ -2,12 +2,25 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 compose=(docker compose -f compose.yaml -f compose.quickstart.yaml)
+dashboard_link() {
+  local key port
+  key=$(sed -n 's/^HOMEMON_SETUP_KEY=//p' .env | tail -n 1)
+  if [[ ! "$key" =~ ^[a-f0-9]{64}$ ]]; then
+    printf 'Run ./start to prepare the dashboard link first.\n' >&2
+    return 1
+  fi
+  port=$("${compose[@]}" port api 8170)
+  printf 'Open http://%s/#setup=%s\n' "$port" "$key"
+}
 case "${1:-up}" in
   up|lan)
     if [[ ${1:-up} == lan ]]; then
       address=${2:-}
+      if [[ -z "$address" ]]; then
+        address=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}' || true)
+      fi
       if [[ ! "$address" =~ ^(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3})$ ]]; then
-        printf 'Usage: ./start lan PRIVATE_SERVER_IP\n' >&2
+        printf 'Usage: ./start lan [PRIVATE_SERVER_IP]\n' >&2
         exit 2
       fi
       export HOMEMON_LAN_IP="$address" HOMEMON_TLS_HOST="$address"
@@ -21,20 +34,36 @@ case "${1:-up}" in
       umask 077
       temporary=$(mktemp .env.XXXXXX)
       trap 'rm -f -- "$temporary"' EXIT
-      for key in POSTGRES_PASSWORD HOMEMON_ADMIN_TOKEN GRAFANA_PASSWORD; do
+      for key in POSTGRES_PASSWORD HOMEMON_ADMIN_TOKEN GRAFANA_PASSWORD HOMEMON_SETUP_KEY; do
         printf '%s=%s\n' "$key" "$(od -An -v -tx1 -N32 /dev/urandom | tr -d ' \n')" >> "$temporary"
       done
       ln -- "$temporary" .env || [[ -f .env ]]
     fi
+    chmod go-rwx .env
+    if ! grep -q '^HOMEMON_SETUP_KEY=' .env; then
+      printf '\nHOMEMON_SETUP_KEY=%s\n' "$(od -An -v -tx1 -N32 /dev/urandom | tr -d ' \n')" >> .env
+    fi
     "${compose[@]}" build api
-    "${compose[@]}" up -d --no-build --wait
-    "${compose[@]}" port api 8170 | sed 's@^@Open http://@'
+    if [[ ${1:-up} == lan ]]; then
+      "${compose[@]}" up -d --no-build --wait api host-agent ingress edge
+      for attempt in {1..15}; do
+        if "${compose[@]}" exec -T ingress test -s /data/caddy/pki/authorities/local/root.crt; then break; fi
+        sleep 1
+      done
+      digest=$("${compose[@]}" exec -T ingress cat /data/caddy/pki/authorities/local/root.crt | sha256sum)
+      export HOMEMON_PAIR_CA_SHA256="${digest%% *}"
+      "${compose[@]}" up -d --no-build --wait web
+    else
+      "${compose[@]}" up -d --no-build --wait
+    fi
+    dashboard_link
     ;;
+  dashboard) dashboard_link ;;
   stop) "${compose[@]}" --profile tls down ;;
   ca) "${compose[@]}" --profile tls exec -T ingress cat /data/caddy/pki/authorities/local/root.crt ;;
   token)
     # This command displays the administrator credential to the local operator.
     sed -n 's/^HOMEMON_ADMIN_TOKEN=//p' .env
     ;;
-  *) printf 'Usage: %s [up|lan PRIVATE_SERVER_IP|stop|token|ca]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [up|lan [PRIVATE_SERVER_IP]|dashboard|stop|token|ca]\n' "$0" >&2; exit 2 ;;
 esac

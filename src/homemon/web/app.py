@@ -145,7 +145,13 @@ def create_app(url: str, token: str) -> FastAPI:
     @app.get("/data/pairing-link")
     async def pairing_link(request: Request) -> JSONResponse:
         check_browser(request)
-        return JSONResponse({"url": os.getenv("HOMEMON_PAIR_URL", "")}, headers=HEADERS)
+        return JSONResponse(
+            {
+                "url": os.getenv("HOMEMON_PAIR_URL", ""),
+                "ca_sha256": os.getenv("HOMEMON_PAIR_CA_SHA256", ""),
+            },
+            headers=HEADERS,
+        )
 
     @app.get("/data/pairings")
     async def find_devices(request: Request) -> JSONResponse:
@@ -167,7 +173,12 @@ def create_app(url: str, token: str) -> FastAPI:
     async def approve(
         request: Request, key: str, authorization: str = Header(default="")
     ) -> JSONResponse:
-        check_admin(request, authorization)
+        check_browser(request)
+        setup_key = os.getenv("HOMEMON_SETUP_KEY", "")
+        if not setup_key or not hmac.compare_digest(
+            request.headers.get("x-homemon-setup", "").encode(), setup_key.encode()
+        ):
+            check_admin(request, authorization)
         prune_pairings()
         entry = pairings.get(key)
         if entry is None or time.monotonic() - entry.seen >= 20:

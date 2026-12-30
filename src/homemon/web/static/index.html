@@ -6,7 +6,6 @@
   <title>HomeMon — Hardware</title>
   <link rel="stylesheet" href="/assets/dashboard.css">
   <script defer src="/assets/dashboard.js"></script>
-  <script defer src="/assets/setup.js"></script>
   <script defer src="/assets/discovery.js"></script>
 </head>
 <body>
@@ -16,7 +15,6 @@
       <div class="top-controls">
         <span id="connection" class="badge" role="status">Connecting</span>
         <button type="button" id="find-devices" class="theme-button">Find devices</button>
-        <button type="button" id="setup-open" class="theme-button">Setup</button>
         <button type="button" id="theme" class="theme-button" aria-pressed="false">Dark mode</button>
       </div>
     </div>
@@ -68,40 +66,17 @@
     <h2>How will you use HomeMon?</h2>
     <p class="muted">Choose the main host to see readings, or connect a device to send them.</p>
     <button id="choose-host" type="button">Main host</button>
-    <a class="plain" href="/pair">This device</a>
+    <button id="choose-device" type="button">This device</button>
+    <p id="device-role-help" class="muted" hidden>On the main host, open Find devices and copy the join command. Run that command on this device.</p>
   </dialog>
   <dialog id="discovery">
     <div class="panel-head"><h2>Find devices</h2><button id="discovery-close" type="button">Close</button></div>
-    <p class="muted">Open the pairing link on the laptop and select Ready to connect.</p>
-    <label class="control">Pairing link<input id="pair-url" readonly></label>
-    <label class="control">Server admin token<input id="pair-admin" type="password" autocomplete="off"></label>
+    <p class="muted">Run this command in the HomeMon checkout on the device, then approve its code here.</p>
+    <label class="control">Join command<input id="pair-url" readonly></label>
+    <p class="muted" id="pair-unlock" hidden>Open the private dashboard link printed by the server. Run <code>./start dashboard</code> to show it again.</p>
     <button id="scan" type="button">Refresh waiting devices</button>
     <p id="discovery-status" role="status"></p>
     <div id="discovered"></div>
-  </dialog>
-  <dialog id="setup">
-    <div class="panel-head"><h2>Set up HomeMon</h2><button type="button" id="setup-close" class="plain">Close</button></div>
-    <label class="control">Role<select id="setup-role"><option value="server">Home server · receive and display</option><option value="device">Linux device · send readings</option></select></label>
-    <section id="setup-server">
-      <p class="muted">Run this once on the machine that will store readings and host the dashboard. From the HomeMon checkout:</p>
-      <pre>./start</pre>
-      <p class="muted">Open the dashboard on the server or use an SSH tunnel. To let devices report over your LAN, configure private HTTPS and give each device the server CA certificate.</p>
-    </section>
-    <section id="setup-device" hidden>
-      <form id="enrollment">
-        <label class="control">Device name<input name="name" required maxlength="120" placeholder="Laptop"></label>
-        <label class="control">Server address<input name="url" type="url" required placeholder="https://home-server:8443"></label>
-        <label class="control">Server admin token (run ./start token on the server)<input name="token" type="password" required autocomplete="off"></label>
-        <button type="submit" class="theme-button">Create device credentials</button>
-      </form>
-      <p class="muted" id="setup-status" role="status"></p>
-      <div id="setup-result" hidden>
-        <p class="muted">On the Linux device, open your HomeMon checkout and paste this command. For a private HTTPS server, put its CA certificate in that checkout as <code>homemon-ca.pem</code>. Paste the device token only when prompted.</p>
-        <label class="control">Device token<input id="device-token" readonly></label>
-        <label class="control">Device setup command<textarea id="setup-command" readonly rows="2"></textarea></label>
-        <button type="button" id="copy-command" class="theme-button">Copy command</button>
-      </div>
-    </section>
   </dialog>
   <template id="metric-template">
     <article class="metric-card"><span class="metric-label"></span><strong class="metric-value"></strong><span class="metric-note"></span></article>

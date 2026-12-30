@@ -148,7 +148,7 @@ def run(
                             if heartbeat is not None:
                                 heartbeat.touch()
                             failures = 0
-                        except httpx.HTTPError:
+                        except httpx.HTTPError as exc:
                             failures = min(failures + 1, 10)
                             retry_at = time.monotonic() + random.uniform(
                                 0, min(300, 2**failures)
@@ -159,6 +159,10 @@ def run(
                                         "event": "report_failed",
                                         "device_id": device_id,
                                         "retry_count": failures,
+                                        "error": type(exc).__name__,
+                                        "http_status": exc.response.status_code
+                                        if isinstance(exc, httpx.HTTPStatusError)
+                                        else None,
                                     }
                                 )
                             )

@@ -8,6 +8,8 @@ services:
     command: [homemon, web, --bind, '0.0.0.0']
     network_mode: service:api
     environment:
+      HOMEMON_PAIR_CA_SHA256: ${HOMEMON_PAIR_CA_SHA256:-}
+      HOMEMON_SETUP_KEY: ${HOMEMON_SETUP_KEY:-}
       HOMEMON_PAIR_URL: ${HOMEMON_PAIR_URL:-}
       HOMEMON_URL: http://127.0.0.1:8000
       HOMEMON_ADMIN_TOKEN: ${HOMEMON_ADMIN_TOKEN:?Set HOMEMON_ADMIN_TOKEN}

@@ -1,24 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-if [[ $# != 2 ]]; then
-  printf 'Use the join command from Setup in your HomeMon dashboard.\n' >&2
-  exit 2
-fi
+export PATH="$HOME/.local/bin:$PATH"
 if ! command -v uv >/dev/null; then
-  printf 'Install uv first: https://docs.astral.sh/uv/getting-started/installation/\n' >&2
-  exit 1
+  printf 'Installing the HomeMon Python runner for your account…\n'
+  temporary=$(mktemp)
+  trap 'rm -f -- "$temporary"' EXIT
+  curl -fsS --proto '=https' --proto-redir '=https' https://astral.sh/uv/0.9.18/install.sh -o "$temporary"
+  UV_NO_MODIFY_PATH=1 UV_INSTALL_DIR="$HOME/.local/bin" sh "$temporary"
+  rm -f -- "$temporary"
+  trap - EXIT
 fi
-umask 077
-mkdir -p .secrets
-export HOMEMON_URL="$1" HOMEMON_DEVICE_ID="$2"
-export HOMEMON_STATE=".secrets/agent-${HOMEMON_DEVICE_ID}.db"
-if [[ ! "$HOMEMON_DEVICE_ID" =~ ^[a-f0-9-]{36}$ ]]; then
-  printf 'Invalid device ID. Copy the command from HomeMon Setup.\n' >&2
-  exit 2
+if [[ $# == 2 && "$2" =~ ^[a-f0-9-]{36}$ ]]; then
+  # Keep existing paired agents working with their original join commands.
+  umask 077
+  mkdir -p .secrets
+  export HOMEMON_URL="$1" HOMEMON_DEVICE_ID="$2"
+  export HOMEMON_STATE=".secrets/agent-${HOMEMON_DEVICE_ID}.db"
+  if [[ -f homemon-ca.pem ]]; then export SSL_CERT_FILE="$PWD/homemon-ca.pem"; fi
+  read -rsp 'Device token: ' HOMEMON_DEVICE_TOKEN
+  printf '\n'
+  export HOMEMON_DEVICE_TOKEN
+  exec uv run --locked --no-dev homemon agent
 fi
-if [[ -f homemon-ca.pem ]]; then export SSL_CERT_FILE="$PWD/homemon-ca.pem"; fi
-read -rsp 'Device token: ' HOMEMON_DEVICE_TOKEN
-printf '\n'
-export HOMEMON_DEVICE_TOKEN
-exec uv run --locked --no-dev homemon agent
+exec uv run --locked --no-dev python -m homemon.agent.pairing "$@"

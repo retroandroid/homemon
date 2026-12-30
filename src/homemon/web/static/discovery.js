@@ -4,6 +4,16 @@
   const first = el("first-role");
   const discovery = el("discovery");
   const status = el("discovery-status");
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  let setupKey = "";
+  const supplied = new URLSearchParams(location.hash.slice(1)).get("setup");
+  try {
+    if (supplied && /^[a-f0-9]{64}$/.test(supplied)) sessionStorage.setItem("homemon-setup", supplied);
+    setupKey = sessionStorage.getItem("homemon-setup") || supplied || "";
+  } catch { setupKey = supplied || ""; }
+  if (supplied) history.replaceState(null, "", location.pathname);
+  el("choose-device").onclick = () => { el("device-role-help").hidden = false; };
+  el("pair-unlock").hidden = Boolean(setupKey);
   function rememberHost() {
     try { localStorage.setItem("homemon-role-choice", "host"); } catch { /* optional storage */ }
     first.close();
@@ -28,17 +38,17 @@
         label.textContent = device.name + " · " + device.id.slice(-6).toUpperCase();
         const approve = document.createElement("button");
         approve.textContent = "Approve";
+        approve.disabled = !setupKey;
         approve.onclick = async () => {
           approve.disabled = true;
           try {
             await request("/data/pairings/" + device.id + "/approve", {
-              method: "POST", headers: {"Authorization": "Bearer " + el("pair-admin").value},
+              method: "POST", headers: {"X-HomeMon-Setup": setupKey},
             });
-            el("pair-admin").value = "";
             await scan();
             status.textContent = "Approved. The device can now start its agent.";
           } catch (error) {
-            status.textContent = error.message === "401" ? "Enter the correct server admin token." : "Could not approve. Check that the pairing page is still open.";
+            status.textContent = error.message === "401" ? "Open the private link from ./start dashboard." : "Could not approve. Check that the pairing page is still open.";
           } finally {
             approve.disabled = false;
           }
@@ -54,14 +64,15 @@
   }
   el("find-devices").onclick = async () => {
     discovery.showModal();
-    el("pair-url").value = location.origin + "/pair";
+    el("pair-url").value = "Start HomeMon in LAN mode to get a join command.";
     try {
       const link = await request("/data/pairing-link");
-      if (link.url) el("pair-url").value = link.url;
+      if (link.url && /^[a-f0-9]{64}$/.test(link.ca_sha256)) {
+        el("pair-url").value = "./join " + quote(new URL(link.url).origin) + " " + quote(link.ca_sha256);
+      }
     } catch { /* loopback fallback */ }
     if (discovery.open) await scan();
   };
   el("scan").onclick = scan;
   el("discovery-close").onclick = () => discovery.close();
-  discovery.addEventListener("close", () => { el("pair-admin").value = ""; });
 })();
