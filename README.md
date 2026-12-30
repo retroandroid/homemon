@@ -12,18 +12,14 @@ Open the **private dashboard link printed in the terminal**. The server starts
 reporting its own hardware automatically. Run `./start dashboard` to see the
 private link again. Keep the link on the main host.
 
-## Download HomeMon Agent
+## Install HomeMon Agent
 
-On GitHub, open [Actions → Main delivery](https://github.com/retroandroid/homemon/actions/workflows/main.yml).
-Select the latest successful run and scroll to **Artifacts**. Sign in to GitHub
-with access to this repository to download the artifact. You can also download
-the platform archive directly from [Releases](https://github.com/retroandroid/homemon/releases)
-when one is available.
+Open **Releases** in the repository sidebar and choose the file for your
+platform under **Assets**.
 
 ### Windows (x64)
 
-Download **desktop-windows-2025**. Extract the Actions download, then open
-`homemon-agent-windows-x64.zip` and extract it. Double-click
+Extract `homemon-agent-windows-x64.zip`. Double-click
 **HomeMon-Agent.exe** from the extracted folder.
 
 The Windows agent reports CPU, RAM, system drive usage and network counters.
@@ -31,8 +27,7 @@ Temperature and vendor-specific GPU sensors require a supported provider.
 
 ### Linux (x64)
 
-Download **desktop-ubuntu-22.04**. Extract the Actions download, then extract
-`homemon-agent-linux-x64.tar.gz` with your archive manager. Double-click
+Extract `homemon-agent-linux-x64.tar.gz` with your archive manager. Double-click
 **HomeMon-Agent** from the extracted folder.
 
 The Linux archive supports desktops with glibc 2.35 or newer and X11 or
