@@ -6,6 +6,7 @@ import platform
 import queue
 import re
 import shlex
+import shutil
 import sqlite3
 import ssl
 import subprocess
@@ -111,13 +112,14 @@ def main() -> None:
     host = DesktopHost(directory / "host", bundled)
     root = tk.Tk()
     root.title("HomeMon")
-    root.geometry("620x470")
-    root.minsize(560, 430)
+    root.geometry("640x470")
+    root.minsize(600, 450)
 
     background, ink, muted, card = "#f3f3ec", "#202822", "#505c53", "#ffffff"
     accent, hover, border = "#245441", "#1a4131", "#bdc9bd"
     root.configure(background=background)
-    font.nametofont("TkDefaultFont").configure(size=11)
+    family = "Segoe UI" if platform.system() == "Windows" else "Sans"
+    font.nametofont("TkDefaultFont").configure(family=family, size=11)
     font.nametofont("TkTextFont").configure(size=11)
     title_font = font.nametofont("TkDefaultFont").copy()
     title_font.configure(size=23, weight="bold")
@@ -146,8 +148,12 @@ def main() -> None:
     style.configure("TEntry", padding=9, fieldbackground=card, bordercolor=border)
     style.configure("TCombobox", padding=8, fieldbackground=card, bordercolor=border)
 
-    shell = ttk.Frame(root, padding=(30, 22))
-    shell.pack(fill="both", expand=True)
+    root.columnconfigure((0, 2), weight=1)
+    root.rowconfigure((0, 2), weight=1)
+    root.columnconfigure(1, minsize=600)
+    root.rowconfigure(1, minsize=410)
+    shell = ttk.Frame(root, padding=(24, 16))
+    shell.grid(row=1, column=1, sticky="nsew")
     header = ttk.Frame(shell)
     header.pack(fill="x")
     ttk.Label(header, text="HomeMon", font=brand_font).pack(side="left")
@@ -396,7 +402,14 @@ def main() -> None:
         except (OSError, ValueError, KeyError):
             status.set("Start the server before opening its dashboard.")
             return
-        webbrowser.open(dashboard)
+        try:
+            opener = shutil.which("xdg-open") if platform.system() == "Linux" else None
+            if opener:
+                subprocess.Popen([opener, dashboard], env=host.env)
+            elif not webbrowser.open(dashboard):
+                status.set("Set a default browser, then click Open dashboard again.")
+        except (OSError, webbrowser.Error) as exc:
+            status.set(f"Could not open the browser: {exc}")
 
     def stop_host() -> None:
         nonlocal close_after_work
@@ -463,6 +476,9 @@ def main() -> None:
         assert bundled.joinpath("version").is_file(), "Missing bundled server files"
         assert bundled.joinpath("src/homemon/web/static/index.html").is_file()
         assert bundled.joinpath("migrations").is_dir()
+        assert title_font.measure("HomeMon") > brand_font.measure("HomeMon"), (
+            "Desktop fonts cannot be scaled"
+        )
         root.update()
         host_page()
         root.update()

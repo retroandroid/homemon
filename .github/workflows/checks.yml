@@ -153,19 +153,19 @@ jobs:
         with:
           version: 0.9.18
           enable-cache: true
-      - run: uv python install 3.12 && uv sync --locked --no-dev --python 3.12
+      - run: uv python install 3.12.12 && uv sync --locked --no-dev --python 3.12.12
       - run: uv pip install pyinstaller==6.17.0
       - run: uv run --no-sync python scripts/stage-desktop-host.py host-stack
       - name: Build Linux app
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2
+          sudo apt-get install -y --no-install-recommends xvfb fonts-dejavu-core tk8.6 tcl8.6
           python_lib="$(uv run --no-sync python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
-          LD_LIBRARY_PATH="$python_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" uv run --no-sync pyinstaller --onefile --windowed --name HomeMon --add-data host-stack:host-stack --distpath desktop-dist src/homemon/agent/desktop.py
+          LD_LIBRARY_PATH="/usr/lib/$(gcc -dumpmachine):$python_lib" uv run --no-sync pyinstaller --distpath desktop-dist scripts/desktop.spec
       - name: Build Windows app
         if: runner.os == 'Windows'
-        run: uv run --no-sync pyinstaller --onefile --windowed --name HomeMon --add-data host-stack:host-stack --distpath desktop-dist src/homemon/agent/desktop.py
+        run: uv run --no-sync pyinstaller --distpath desktop-dist scripts/desktop.spec
       - name: Test and archive Linux app
         if: runner.os == 'Linux'
         run: |
