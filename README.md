@@ -56,3 +56,8 @@ to add a launcher. Devices that only send readings do not need Docker.
 For a headless Linux install, run `./start lan` on the host. Run `./join`
 with the connection code on a sender. See [deployment](docs/deployment.md),
 [sensors and VMs](docs/sensors.md), and [backups](docs/operations.md).
+
+## Contribute
+
+HomeMon is licensed under the [MIT License](LICENSE). See [how to contribute](CONTRIBUTING.md)
+or [report a security issue privately](SECURITY.md).

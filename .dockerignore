@@ -9,3 +9,5 @@ backups
 infra/ansible/vault.yml
 infra/ansible/inventory.yml
 dist/
+homemon-ca.pem
+remoteenrollement

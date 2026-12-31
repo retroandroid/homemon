@@ -6,6 +6,7 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
+COPY LICENSE ./
 RUN uv sync --locked --no-dev
 FROM python:3.12.12-slim
 RUN groupadd -g 10001 homemon && useradd -u 10001 -g homemon -M homemon \

@@ -1,8 +1,25 @@
 # CI/CD and release process
 
-Hosted checks run in the private retroandroid/homemon repository. Third-party actions are pinned to upstream commit revisions verified during implementation. Dependency resolution is in `uv.lock`; CI uses `uv sync --locked` and a pinned uv version. Base/service image tags have explicit versions but are not content-digest pinned; update and review them (and scan images) before promotion to a long-lived production installation.
+Hosted checks run in the HomeMon repository. Third-party actions are pinned to upstream commit revisions verified during implementation. Dependency resolution is in `uv.lock`; CI uses `uv sync --locked` and a pinned uv version. Base and service image tags use explicit versions. Review and scan new versions before promoting them to a long-lived production installation.
 
-PR checks run only on hosted Ubuntu: Ruff formatting/lint, strict mypy, unit tests, fixture collectors, Textual headless interaction, disposable PostgreSQL migration down/up/drift and ingestion tests, Ansible syntax/lint, YAML/Compose validation, shell syntax, locked installed dependency audit, Gitleaks secret scan, Python package build and container readiness, telemetry and backup restoration checks. Python/BuildKit caches are enabled. The tested Docker image is saved as an artifact; failure prints Compose diagnostics. Logs must not include real secrets: CI generates temporary Compose credentials and no enrollment payload logs. Gitleaks uses a versioned binary verified against a pinned checksum, avoiding action-license or token requirements.
+PR checks run on GitHub-hosted Ubuntu and Windows runners. They cover lint, type checking, unit tests, PostgreSQL integration, desktop bundles, dependency and secret scans, and a container smoke test with telemetry and backup restoration. The tested Docker image is saved as an artifact. CI uses temporary credentials and redacts secret scan findings.
+
+## Protect `main`
+
+Import [the main branch ruleset](../.github/main-ruleset.json) in GitHub under
+**Settings → Rules → Rulesets → New ruleset → Import a ruleset**. It requires a
+pull request for every change to `main`, blocks force pushes and deletion, and
+grants no bypass. The ruleset requires no separate approving review, so a
+solo maintainer can merge their own pull request.
+
+GitHub Free supports these rules for public repositories. A private
+repository needs an eligible plan. Keep the rule active before allowing
+collaborator write access. [GitHub ruleset documentation](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
+
+Keep self-hosted deployment runners separate from untrusted fork workflows
+when opening the repository to public contributions.
+
+## Delivery and deployment
 
 Main repeats checks through the reusable workflow. Set repository variable `ENABLE_GHCR=true` and grant the repository GITHUB_TOKEN package permission to publish. Publishing downloads the tested image artifact, loads and pushes it under the commit SHA without rebuilding, generates SPDX SBOM and attests build provenance with GitHub OIDC. Attestation describes the delivery workflow's immutable subject; verify it before deployment. No image is published from PRs. GHCR private image pulls need an authorized read-packages credential on the server.
 
