@@ -15,3 +15,5 @@ backups/
 infra/ansible/inventory.yml
 infra/ansible/vault.yml
 .cache/
+/homemon-ca.pem
+/remoteenrollement
