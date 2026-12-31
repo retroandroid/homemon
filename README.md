@@ -7,14 +7,16 @@ platform under **Assets**.
 
 ### Windows (x64)
 
-Extract `homemon-windows-x64.zip`. Double-click **HomeMon.exe**.
+Extract `homemon-windows-x64.7z`. Windows 11 24H2 and later can open it in File Explorer.
+On older Windows versions, use an archive manager with 7z support. Double-click
+**HomeMon.exe** from the extracted folder.
 
 The Windows agent reports CPU, RAM, system drive usage and network counters.
 Temperature and vendor-specific GPU sensors require a supported provider.
 
 ### Linux (x64)
 
-Extract `homemon-linux-x64.tar.gz` with your archive manager. Double-click
+Extract `homemon-linux-x64.tar.xz` with your archive manager. Double-click
 **HomeMon**.
 
 The Linux archive supports desktops with glibc 2.35 or newer and X11 or

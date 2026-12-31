@@ -1,16 +1,19 @@
 from datetime import datetime
+from functools import cache
 from typing import Any
 
 from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Engine,
     ForeignKey,
     String,
     UniqueConstraint,
     create_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy.orm import Session as SQLAlchemySession
 
 from homemon.api.config import settings
 
@@ -41,15 +44,27 @@ class Telemetry(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSON)
 
 
-engine = create_engine(
-    settings.database_url,
-    pool_pre_ping=True,
-    pool_timeout=5,
-    connect_args={
-        "connect_timeout": 5,
-        "options": "-c statement_timeout=15000 -c lock_timeout=5000",
-    }
-    if settings.database_url.startswith("postgresql")
-    else {},
-)
-Session = sessionmaker(engine, expire_on_commit=False)
+@cache
+def default_engine() -> Engine:
+    return create_engine(
+        settings.database_url,
+        pool_pre_ping=True,
+        pool_timeout=5,
+        connect_args={
+            "connect_timeout": 5,
+            "options": "-c statement_timeout=15000 -c lock_timeout=5000",
+        }
+        if settings.database_url.startswith("postgresql")
+        else {},
+    )
+
+
+class ServerSession(SQLAlchemySession):
+    def __init__(self, **kwargs: Any) -> None:
+        # The desktop supplies its SQLite engine before any session opens.
+        if kwargs.get("bind") is None:
+            kwargs["bind"] = default_engine()
+        super().__init__(**kwargs)
+
+
+Session = sessionmaker(class_=ServerSession, expire_on_commit=False)

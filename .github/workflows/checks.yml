@@ -155,7 +155,6 @@ jobs:
           enable-cache: true
       - run: uv python install 3.12.12 && uv sync --locked --no-dev --python 3.12.12
       - run: uv pip install pyinstaller==6.17.0
-      - run: uv run --no-sync python scripts/stage-desktop-host.py host-stack
       - name: Build Linux app
         if: runner.os == 'Linux'
         run: |
@@ -170,10 +169,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           bash scripts/check-desktop-linux.sh desktop-dist/HomeMon
-          tar -czf homemon-linux-x64.tar.gz -C desktop-dist HomeMon
+          tar -cf - -C desktop-dist HomeMon | xz -T2 -9e > homemon-linux-x64.tar.xz
+          wc -c homemon-linux-x64.tar.xz
       - name: Host the dashboard without Docker and verify local and LAN telemetry
         if: runner.os == 'Linux'
-        run: uv run --no-sync python scripts/desktop-host-smoke.py host-stack/migrations
+        run: uv run --no-sync python scripts/desktop-host-smoke.py migrations
       - name: Click Allow local devices and verify the Windows Firewall rule
         if: runner.os == 'Windows'
         shell: pwsh
@@ -188,15 +188,26 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseInput(($script -join "`n"), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { throw ($errors -join "`n") }
-          $app = Start-Process -FilePath (Resolve-Path desktop-dist/HomeMon.exe) -ArgumentList '--self-test' -PassThru -Wait
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          Push-Location desktop-dist
+          try {
+            & $sevenZip a -t7z -mx=9 -m0=LZMA2 ../homemon-windows-x64.7z HomeMon.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+          New-Item -ItemType Directory -Path desktop-extracted | Out-Null
+          tar.exe -xf homemon-windows-x64.7z -C desktop-extracted
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Start-Process -FilePath (Resolve-Path desktop-extracted/HomeMon.exe) -ArgumentList '--self-test' -PassThru -Wait
           if ($app.ExitCode -ne 0) { exit $app.ExitCode }
-          Compress-Archive -Path desktop-dist/HomeMon.exe -DestinationPath homemon-windows-x64.zip
+          Write-Output "$((Get-Item homemon-windows-x64.7z).Length) bytes"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-${{ matrix.os }}
           path: |
-            homemon-linux-x64.tar.gz
-            homemon-windows-x64.zip
+            homemon-linux-x64.tar.xz
+            homemon-windows-x64.7z
           if-no-files-found: error
   desktop-linux-compatibility:
     needs: desktop
@@ -208,16 +219,16 @@ jobs:
         include:
           - distro: Ubuntu 24.04
             image: ubuntu:24.04
-            install: apt-get update -qq && apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2
+            install: apt-get update -qq && apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2 xz-utils
           - distro: Debian 12
             image: debian:12-slim
-            install: apt-get update -qq && apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2
+            install: apt-get update -qq && apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2 xz-utils
           - distro: Fedora 43
             image: fedora:43
-            install: dnf install -y xorg-x11-server-Xvfb dejavu-sans-fonts libXft tar gzip
+            install: dnf install -y xorg-x11-server-Xvfb dejavu-sans-fonts libXft tar xz
           - distro: Arch Linux
             image: archlinux:base
-            install: pacman -Syu --noconfirm --needed xorg-server-xvfb ttf-dejavu libxft tar gzip
+            install: pacman -Syu --noconfirm --needed xorg-server-xvfb ttf-dejavu libxft tar xz
     name: Linux desktop / ${{ matrix.distro }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -238,6 +249,6 @@ jobs:
             "$TEST_IMAGE" bash -ec '
               bash -ec "$1"
               work=$(mktemp -d)
-              tar -xzf /dist/homemon-linux-x64.tar.gz -C "$work"
+              tar -xJf /dist/homemon-linux-x64.tar.xz -C "$work"
               bash /check-desktop.sh "$work/HomeMon"
             ' bash "$INSTALL_TEST_DEPS"

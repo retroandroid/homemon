@@ -528,16 +528,17 @@ def main() -> None:
     root.protocol("WM_DELETE_WINDOW", close)
     home()
     if "--self-test" in sys.argv:
-        assert migrations.joinpath("env.py").is_file(), "Missing bundled server files"
-        assert title_font.measure("HomeMon") > brand_font.measure("HomeMon"), (
-            "Desktop fonts cannot be scaled"
-        )
+        if not migrations.joinpath("env.py").is_file():
+            raise RuntimeError("Missing bundled server files")
+        if title_font.measure("HomeMon") <= brand_font.measure("HomeMon"):
+            raise RuntimeError("Desktop fonts cannot be scaled")
         root.update()
         host_page()
         root.update()
         device_page()
         root.update()
-        assert parse_code("https://127.0.0.1:8443 " + "a" * 64)[1] == "a" * 64
+        if parse_code("https://127.0.0.1:8443 " + "a" * 64)[1] != "a" * 64:
+            raise RuntimeError("The desktop could not parse the connection code")
         collector = (
             WindowsCollector() if platform.system() == "Windows" else LinuxCollector()
         )
@@ -547,16 +548,19 @@ def main() -> None:
             "memory.utilization",
             "storage.root.utilization",
         ):
-            assert sample.readings[key].value is not None, key
+            if sample.readings[key].value is None:
+                raise RuntimeError(f"Missing desktop reading: {key}")
         with TemporaryDirectory(prefix="homemon-launch-test-") as temporary:
             probe = NativeHost(Path(temporary), migrations)
             try:
                 base = probe.start("", lambda _: None).split("#", 1)[0]
                 with httpx.Client(base_url=base, trust_env=False, timeout=5) as client:
-                    assert client.get("health/ready").raise_for_status().json() == {
+                    if client.get("health/ready").raise_for_status().json() != {
                         "status": "ready"
-                    }
-                    assert client.get("").raise_for_status().text
+                    }:
+                        raise RuntimeError("The bundled desktop server is not ready")
+                    if not client.get("").raise_for_status().text:
+                        raise RuntimeError("The bundled desktop dashboard is empty")
             finally:
                 probe.stop()
         root.destroy()
