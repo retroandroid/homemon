@@ -561,6 +561,27 @@ def main() -> None:
                         raise RuntimeError("The bundled desktop server is not ready")
                     if not client.get("").raise_for_status().text:
                         raise RuntimeError("The bundled desktop dashboard is empty")
+                    sample_received = threading.Event()
+                    deadline = threading.Timer(8, sample_received.set)
+
+                    def first_sample(message: str) -> None:
+                        if message.startswith("Connected"):
+                            sample_received.set()
+
+                    deadline.start()
+                    try:
+                        probe.report(sample_received, first_sample)
+                    finally:
+                        deadline.cancel()
+                    devices = (
+                        client.get("data/devices", headers={"X-HomeMon-Dashboard": "1"})
+                        .raise_for_status()
+                        .json()
+                    )
+                    if len(devices) != 1 or not devices[0]["latest"]:
+                        raise RuntimeError(
+                            "The bundled sender did not deliver telemetry"
+                        )
             finally:
                 probe.stop()
         root.destroy()

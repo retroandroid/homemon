@@ -170,7 +170,7 @@ jobs:
         run: |
           bash scripts/check-desktop-linux.sh desktop-dist/HomeMon
           tar -cf - -C desktop-dist HomeMon | xz -T2 -9e > homemon-linux-x64.tar.xz
-          wc -c homemon-linux-x64.tar.xz
+          wc -c desktop-dist/HomeMon homemon-linux-x64.tar.xz
       - name: Host the dashboard without Docker and verify local and LAN telemetry
         if: runner.os == 'Linux'
         run: uv run --no-sync python scripts/desktop-host-smoke.py migrations
@@ -201,7 +201,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $app = Start-Process -FilePath (Resolve-Path desktop-extracted/HomeMon.exe) -ArgumentList '--self-test' -PassThru -Wait
           if ($app.ExitCode -ne 0) { exit $app.ExitCode }
-          Write-Output "$((Get-Item homemon-windows-x64.7z).Length) bytes"
+          Get-Item desktop-extracted/HomeMon.exe, homemon-windows-x64.7z |
+            Select-Object Name, Length
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-${{ matrix.os }}
