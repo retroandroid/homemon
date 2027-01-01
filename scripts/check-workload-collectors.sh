@@ -1,59 +1,135 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export KUBECONFIG
-KUBECONFIG=$(mktemp)
+work=$(mktemp -d)
+export KUBECONFIG="$work/kubeconfig"
 cluster=homemon-workloads
-container=homemon-workload-smoke
-image=alpine:3.22
+namespace=homemon-smoke
+image=python:3.12-alpine
 
 cleanup() {
-    kind delete cluster --name "$cluster" || true
-    docker rm --force "$container" >/dev/null 2>&1 || true
-    rm -f "$KUBECONFIG"
+    if [[ -f $KUBECONFIG ]]; then
+        kind delete cluster --name "$cluster" || true
+    fi
+    docker rm --force docker-small docker-large >/dev/null 2>&1 || true
+    rm -rf "$work"
 }
 trap cleanup EXIT
 
-docker run --detach --name "$container" "$image" sleep 600
-kind create cluster --name "$cluster" --wait 120s
+# Allocate and touch different amounts of memory, then keep both workloads busy.
+load=$(cat <<'PY'
+import sys, time
+buffer = bytearray(b"x") * (int(sys.argv[1]) * 1024**2)
+while True:
+    deadline = time.monotonic() + 0.05
+    while time.monotonic() < deadline:
+        sum(buffer[:4096])
+    time.sleep(0.15)
+PY
+)
+docker run --detach --name docker-small "$image" python -c "$load" 24
+docker run --detach --name docker-large "$image" python -c "$load" 88
+
+cat > "$work/kind.yaml" <<'YAML'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    serverTLSBootstrap: true
+YAML
+kind create cluster --name "$cluster" --config "$work/kind.yaml" --wait 120s
+node="$cluster-control-plane"
+node_ip=$(kubectl get node "$node" -o json | jq -er '.status.addresses[] | select(.type == "InternalIP") | .address')
+csr=
+for attempt in {1..30}; do
+    csr=$(kubectl get csr -o json | jq -r --arg user "system:node:$node" '
+        .items[] | select(.spec.signerName == "kubernetes.io/kubelet-serving" and .spec.username == $user)
+        | .metadata.name' | sed -n '1p')
+    if [[ -n $csr ]]; then break; fi
+    sleep 2
+done
+test -n "$csr"
+kubectl get csr "$csr" -o jsonpath='{.spec.request}' | base64 -d > "$work/node.csr"
+openssl req -in "$work/node.csr" -verify -noout -subject -text > "$work/node-csr.txt"
+grep -F "CN = system:node:$node" "$work/node-csr.txt"
+grep -F "IP Address:$node_ip" "$work/node-csr.txt"
+kubectl certificate approve "$csr"
+
+curl -fsSL --retry 2 https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.0/components.yaml -o "$work/metrics-server.yaml"
+echo "ff64d1a13b9ac3b0635f0dd985815fb44c23eed4706c04e5db1daadf6bc0a83b  $work/metrics-server.yaml" | sha256sum --check
+openssl req -x509 -newkey rsa:2048 -noenc -days 1 -subj /CN=homemon-test-metrics-ca \
+    -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
+openssl req -new -newkey rsa:2048 -noenc -subj /CN=metrics-server.kube-system.svc \
+    -keyout "$work/tls.key" -out "$work/tls.csr" 2>/dev/null
+openssl x509 -req -in "$work/tls.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial \
+    -days 1 -extfile <(printf 'subjectAltName=DNS:metrics-server.kube-system.svc\nextendedKeyUsage=serverAuth\n') \
+    -out "$work/tls.crt"
+kubectl -n kube-system create secret tls homemon-metrics-serving --cert="$work/tls.crt" --key="$work/tls.key"
+ca_bundle=$(base64 -w 0 "$work/ca.crt")
+cat > "$work/kustomization.yaml" <<YAML
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - metrics-server.yaml
+patches:
+  - patch: |-
+      apiVersion: apiregistration.k8s.io/v1
+      kind: APIService
+      metadata:
+        name: v1beta1.metrics.k8s.io
+      spec:
+        insecureSkipTLSVerify: false
+        caBundle: $ca_bundle
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: metrics-server
+        namespace: kube-system
+      spec:
+        template:
+          spec:
+            containers:
+              - name: metrics-server
+                args:
+                  - --secure-port=10250
+                  - --tls-cert-file=/serving/tls.crt
+                  - --tls-private-key-file=/serving/tls.key
+                  - --kubelet-preferred-address-types=InternalIP
+                  - --kubelet-use-node-status-port
+                  - --kubelet-certificate-authority=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                  - --metric-resolution=15s
+                volumeMounts:
+                  - name: homemon-metrics-serving
+                    mountPath: /serving
+                    readOnly: true
+            volumes:
+              - name: homemon-metrics-serving
+                secret:
+                  secretName: homemon-metrics-serving
+YAML
+kubectl apply -k "$work"
+
 kind load docker-image "$image" --name "$cluster"
-kubectl create namespace homemon-smoke
-kubectl --namespace homemon-smoke run fixture --image="$image"     --image-pull-policy=IfNotPresent --restart=Never --command -- sleep 600
-kubectl --namespace homemon-smoke wait --for=condition=Ready pod/fixture --timeout=90s
-kubectl --namespace homemon-smoke create serviceaccount observer
-kubectl --namespace homemon-smoke create role observer --verb=list --resource=pods
-kubectl --namespace homemon-smoke create rolebinding observer --role=observer --serviceaccount=homemon-smoke:observer
-observer_token=$(kubectl --namespace homemon-smoke create token observer)
+kubectl create namespace "$namespace"
+kubectl -n "$namespace" run pod-small --image="$image" --image-pull-policy=IfNotPresent \
+    --restart=Never --command -- python -c "$load" 24
+kubectl -n "$namespace" run pod-large --image="$image" --image-pull-policy=IfNotPresent \
+    --restart=Never --command -- python -c "$load" 88
+kubectl -n "$namespace" wait --for=condition=Ready pod/pod-small pod/pod-large --timeout=90s
+if ! kubectl -n kube-system rollout status deployment/metrics-server --timeout=150s; then
+    kubectl -n kube-system logs deployment/metrics-server
+    exit 1
+fi
+kubectl wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=90s
+
+kubectl -n "$namespace" create serviceaccount observer
+kubectl -n "$namespace" create role observer --verb=list --resource=pods,pods.metrics.k8s.io
+kubectl -n "$namespace" create rolebinding observer --role=observer --serviceaccount="$namespace:observer"
+observer_token=$(kubectl -n "$namespace" create token observer)
 printf '::add-mask::%s\n' "$observer_token"
 kubectl config set-credentials homemon-observer --token="$observer_token"
 kubectl config set-context homemon-observer --cluster="kind-$cluster" --user=homemon-observer
 
-uv run --locked python - <<'PY'
-from homemon.agent.workloads import WorkloadSettings, collect_workloads
-from homemon.shared.schema import Sample
-
-sample = Sample(boot_id="workload-ci", uptime_s=1, specs={}, readings={}, interfaces=[])
-collect_workloads(sample, WorkloadSettings(
-    docker=True,
-    kube_context="homemon-observer",
-    kube_namespace="homemon-smoke",
-))
-container = next(key.removesuffix("name") for key, value in sample.specs.items()
-                 if key.startswith("docker.") and key.endswith(".name") and value == "homemon-workload-smoke")
-assert sample.specs[container + "state"] == "running"
-assert sample.readings[container + "cpu"].value is not None
-assert sample.readings[container + "ram"].value > 0
-for metric in ("rx_total", "tx_total", "read_total", "write_total"):
-    assert sample.readings[container + metric].value is not None, metric
-
-pod = next(key.removesuffix("name") for key, value in sample.specs.items()
-           if key.startswith("pod.") and key.endswith(".name") and value == "fixture")
-assert sample.specs[pod + "state"] == "Running"
-assert sample.readings[pod + "ready"].value == 1
-assert sample.readings[pod + "restarts"].value == 0
-# This disposable cluster has no Metrics Server.
-for metric in ("cpu", "memory"):
-    reading = sample.readings[pod + metric]
-    assert reading.value is None and reading.reason
-print("Live Docker metrics and namespace-scoped Kubernetes inventory verified.")
-PY
+uv run --locked --with playwright==1.57.0 python scripts/check-workload-dashboard.py

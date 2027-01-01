@@ -152,7 +152,7 @@ jobs:
       - run: uv sync --locked --no-dev --python 3.12
       - name: Verify workload dashboard navigation and metric labels
         run: node scripts/check-workloads.mjs
-      - name: Exercise Docker and Kubernetes collectors with isolated workloads
+      - name: Verify live Docker and Kubernetes CPU and RAM in the browser
         run: bash scripts/check-workload-collectors.sh
   desktop:
     strategy:
