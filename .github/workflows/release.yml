@@ -27,11 +27,6 @@ jobs:
         with:
           name: python-packages
           path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          pattern: desktop-*
-          merge-multiple: true
-          path: dist
       - name: Verify package version equals release tag
         run: |
           python - <<'PY'
