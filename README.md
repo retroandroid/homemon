@@ -1,69 +1,62 @@
 # HomeMon
 
-## Install HomeMon
+**A self-hosted dashboard for the computers and workloads on your home network.**
 
-Open **Releases** in the repository sidebar and choose the archive for your
-platform under **Assets**. Each archive includes its third-party notices.
+[![Main checks](https://github.com/retroandroid/homemon/actions/workflows/main.yml/badge.svg?branch=main)](https://github.com/retroandroid/homemon/actions/workflows/main.yml)
+[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-### Windows (x64)
+![HomeMon dashboard showing processor, graphics, motherboard and memory readings alongside a CPU temperature history chart](docs/images/dashboard.webp)
 
-Extract `homemon-windows-x64.7z`. Windows 11 24H2 and later can open it in File Explorer.
-On older Windows versions, use an archive manager with 7z support. Double-click
-**HomeMon.exe** from the extracted folder.
-If Windows reports a missing Visual C++ runtime, install Microsoft's
-[x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+*HomeMon dashboard with example telemetry.*
 
-The Windows agent reports CPU, RAM, system drive usage and network counters.
-Temperature and vendor-specific GPU sensors require a supported provider.
+## Get started
 
-### Linux (x64)
+Open **Releases** in the GitHub sidebar and choose the archive for your platform under **Assets**. Extract it and open HomeMon. The same app can host the dashboard or report readings from another computer.
 
-Extract `homemon-linux-x64.tar.xz` with your archive manager. Double-click
-**HomeMon**.
+| Platform | Archive | Open |
+| --- | --- | --- |
+| Windows x64 | `homemon-windows-x64.7z` | **HomeMon.exe** |
+| Linux x64 | `homemon-linux-x64.tar.xz` | **HomeMon** |
 
-The Linux archive supports desktops with glibc 2.35 or newer and X11 or
-XWayland, including Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 43+,
-and Arch-based desktops such as CachyOS.
+<details>
+<summary>Desktop requirements</summary>
 
-## Host a dashboard
+- **Windows** uses the Microsoft Visual C++ runtime. Windows 11 24H2 and later can extract the archive in File Explorer. On older Windows versions, use an archive manager with 7z support. [Microsoft x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+- **Linux** needs glibc 2.35 or newer and X11 or XWayland. Supported desktops include Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 43+, and Arch-based distros such as CachyOS.
 
-Open HomeMon, select **Host a dashboard**, and click **Start server**. The
-desktop host runs under your account without Docker or administrator access.
-HomeMon opens the browser dashboard and starts collecting this computer's
-readings. Select a LAN address to pair other devices, or use **This computer
-only** for local monitoring. Keep the app open while hosting. **Stop server**
-saves your history in the app's user data folder.
+</details>
 
-If devices cannot reach the host, click **Allow local devices** in the HomeMon
-desktop window and approve the system prompt once. This works with UFW and a
-graphical Polkit agent on Linux, and with Windows Firewall on a network marked
-**Private**. On a managed computer, an administrator may need to allow it.
-After setup, approve each new device in **Find devices**.
+### Host the dashboard
 
-Existing Docker hosts can continue using the checkout and `./start lan`.
-The desktop host uses its own local database, so devices moving from a Docker
-host need one approval on the desktop host.
+On your main computer, choose **Host a dashboard** and click **Start server**. HomeMon opens the dashboard in your browser and automatically monitors the host itself.
 
-## Connect a device
+Choose a LAN address if you want to connect other computers. If they cannot reach the host, click **Allow local devices** and approve the system prompt.
 
-Open the same app on the other computer and select **Connect this device**.
+### Connect another computer
 
-1. In **Find devices** on the main host, copy the connection code.
-2. Paste it into HomeMon and click **Connect**.
-3. Approve the matching code on the main host.
+1. On the host dashboard, open **Find devices** and copy the connection code.
+2. On the other computer, open HomeMon, select **Connect this device**, paste the code, and click **Connect**.
+3. On the host, approve the matching request in **Find devices**.
 
-Keep HomeMon open on computers that send readings. Click **Create shortcut**
-to add a launcher. Devices that only send readings do not need Docker.
+Keep HomeMon open while it hosts or reports. Use **Create shortcut** to launch it again from your desktop.
 
-Open **Workloads** in the desktop launcher to turn on Docker container or
-Kubernetes pod monitoring. Select a container or pod under its device in the
-dashboard. See [workload setup and available readings](docs/sensors.md#workload-monitoring).
+## What you can monitor
 
-For a headless Linux install, run `./start lan` on the host. Run `./join`
-with the connection code on a sender. See [deployment](docs/deployment.md),
-[sensors and VMs](docs/sensors.md), and [backups](docs/operations.md).
+| View | Readings |
+| --- | --- |
+| **Computers** | CPU, RAM, disk and network usage, plus available temperatures, fans, clocks, and power sensors |
+| **VirtualBox VMs** | Individual guest CPU, RAM, disk, and network readings where the host can provide them |
+| **Docker containers** | State, CPU, memory, and cumulative network and block I/O |
+| **Kubernetes pods** | Phase, readiness, and restarts. CPU and RAM are available through Metrics Server or a compatible Metrics API |
+
+Open **Workloads** in the launcher to enable Docker monitoring or enter a Kubernetes context and namespace. Use **View** in the dashboard to switch between the host and the workloads it reports. [Workload setup and sensor requirements](docs/sensors.md)
+
+## Headless server
+
+From a HomeMon checkout on a Linux server with Docker Compose, run `./start lan`. Use the dashboard to pair devices. [Deployment guide](docs/deployment.md) · [Backups and restore](docs/operations.md)
 
 ## Contribute
 
-HomeMon is licensed under the [MIT License](LICENSE). See [how to contribute](CONTRIBUTING.md)
-or [report a security issue privately](SECURITY.md).
+[Contribution guide](CONTRIBUTING.md) · [Report a security issue](SECURITY.md) · [MIT License](LICENSE)
+
+Desktop releases include third-party notices and the corresponding license texts.
