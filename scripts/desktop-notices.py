@@ -1,4 +1,5 @@
 """Build the third-party notices from the exact desktop build inputs."""
+
 import hashlib
 import io
 import json
@@ -26,7 +27,15 @@ PYTHON_ARCHIVES = {
         "9fd8c385f49d6a6a260a580daf23ff132227e5e4f0147f8fb2b2766b32251c6a",
     ),
 }
-DOCUMENT_NAMES = ("LICENSE", "LICENCE", "COPYING", "COPYRIGHT", "NOTICE", "ACKNOWLEDGMENT", "ACKNOWLEDGEMENT")
+DOCUMENT_NAMES = (
+    "LICENSE",
+    "LICENCE",
+    "COPYING",
+    "COPYRIGHT",
+    "NOTICE",
+    "ACKNOWLEDGMENT",
+    "ACKNOWLEDGEMENT",
+)
 
 
 def is_notice(path):
@@ -56,7 +65,12 @@ def copy_archive_notices(data, destination):
             if not member.isfile() or not is_notice(path) or len(path.parts) < 2:
                 continue
             relative = PurePosixPath(*path.parts[1:])
-            if path.is_absolute() or ".." in path.parts or "\\" in str(path) or ":" in str(path):
+            if (
+                path.is_absolute()
+                or ".." in path.parts
+                or "\\" in str(path)
+                or ":" in str(path)
+            ):
                 raise ValueError(f"Invalid notice path: {member.name}")
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +82,9 @@ def copy_archive_notices(data, destination):
 
 def bundled_python(output):
     if sys.version_info[:3] != (3, 12, 12):
-        raise ValueError("Update desktop Python notice sources for the new Python version")
+        raise ValueError(
+            "Update desktop Python notice sources for the new Python version"
+        )
     name, digest = PYTHON_ARCHIVES[sys.platform]
     release = f"https://github.com/astral-sh/python-build-standalone/releases/tag/{PYTHON_RELEASE}"
     url = release.replace("/tag/", "/download/") + "/" + quote(name)
@@ -77,7 +93,15 @@ def bundled_python(output):
         source = work / name
         source.write_bytes(download(url, digest))
         subprocess.run(
-            ["tar", "-xf", str(source), "-C", str(work), "python/PYTHON.json", "python/licenses"],
+            [
+                "tar",
+                "-xf",
+                str(source),
+                "-C",
+                str(work),
+                "python/PYTHON.json",
+                "python/licenses",
+            ],
             check=True,
         )
         shutil.copytree(work / "python/licenses", output / "CPython")
@@ -91,25 +115,36 @@ def wheel_notices(file_paths, output):
     used = {Path(path).resolve() for path in file_paths}
     entries = []
     sboms = []
-    for wheel in sorted(metadata.distributions(), key=lambda item: item.name.casefold()):
+    for wheel in sorted(
+        metadata.distributions(), key=lambda item: item.name.casefold()
+    ):
         files = wheel.files or ()
-        if wheel.name.lower() == "homemon" or not any(wheel.locate_file(path).resolve() in used for path in files):
+        if wheel.name.lower() == "homemon" or not any(
+            wheel.locate_file(path).resolve() in used for path in files
+        ):
             continue
         destination = output / f"{wheel.name}-{wheel.version}"
         license_files = [
-            path for path in files
-            if is_notice(path) or "licenses" in path.parts
+            path for path in files if is_notice(path) or "licenses" in path.parts
         ]
         if not license_files:
-            raise ValueError(f"Missing wheel license files for {wheel.name} {wheel.version}")
+            raise ValueError(
+                f"Missing wheel license files for {wheel.name} {wheel.version}"
+            )
         for path in sorted(license_files):
-            relative = Path(*path.parts[1:]) if path.parts[0].endswith(".dist-info") else Path(*path.parts)
+            relative = (
+                Path(*path.parts[1:])
+                if path.parts[0].endswith(".dist-info")
+                else Path(*path.parts)
+            )
             if ".." in relative.parts or relative.is_absolute():
                 continue
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(wheel.locate_file(path), target)
-        entries.append(f"{wheel.name} {wheel.version} — https://pypi.org/project/{wheel.name}/{wheel.version}/#files")
+        entries.append(
+            f"{wheel.name} {wheel.version} — https://pypi.org/project/{wheel.name}/{wheel.version}/#files"
+        )
         for path in files:
             if "sboms" in path.parts and path.suffix == ".json":
                 target = destination / "sboms" / path.name
@@ -134,8 +169,14 @@ def wheel_native_sources(sboms, output):
                     continue  # Local workspace crates are covered by the owning wheel's license.
                 url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
             elif purl.startswith("pkg:generic/openssl@"):
-                url = next(ref["url"] for ref in item["externalReferences"] if ref["type"] == "distribution")
-                if urlparse(url).netloc != "github.com" or not urlparse(url).path.startswith("/openssl/openssl/releases/download/"):
+                url = next(
+                    ref["url"]
+                    for ref in item["externalReferences"]
+                    if ref["type"] == "distribution"
+                )
+                if urlparse(url).netloc != "github.com" or not urlparse(
+                    url
+                ).path.startswith("/openssl/openssl/releases/download/"):
                     raise ValueError(f"Unexpected OpenSSL source: {url}")
                 name = "OpenSSL"
             else:
@@ -150,7 +191,9 @@ def wheel_native_sources(sboms, output):
 
     def fetch(item):
         url, (name, version, digest) = item
-        licenses = copy_archive_notices(download(url, digest), output / f"{name}-{version}")
+        licenses = copy_archive_notices(
+            download(url, digest), output / f"{name}-{version}"
+        )
         if not licenses:
             raise ValueError(f"Missing native dependency license in {url}")
         return f"{name} {version} — {url}"
@@ -166,16 +209,27 @@ def ubuntu_notices(binary_paths, output):
             continue
         # Ubuntu's dpkg can own the spelling with or without the usr-merge prefix.
         owner = None
-        alternate = Path("/usr") / path.relative_to("/") if path.is_relative_to("/lib") else Path("/") / path.relative_to("/usr")
+        alternate = (
+            Path("/usr") / path.relative_to("/")
+            if path.is_relative_to("/lib")
+            else Path("/") / path.relative_to("/usr")
+        )
         for candidate in (path, alternate, path.resolve()):
-            result = subprocess.run(["dpkg-query", "-S", str(candidate)], capture_output=True, text=True)
+            result = subprocess.run(
+                ["dpkg-query", "-S", str(candidate)], capture_output=True, text=True
+            )
             if result.returncode == 0:
                 owner = result.stdout.strip().split(": ", 1)[0]
                 break
         if not owner:
             raise ValueError(f"No Ubuntu copyright provenance for {path}")
         record = subprocess.check_output(
-            ["dpkg-query", "-W", "-f=${binary:Package}\t${Version}\t${source:Package}\t${source:Version}", owner],
+            [
+                "dpkg-query",
+                "-W",
+                "-f=${binary:Package}\t${Version}\t${source:Package}\t${source:Version}",
+                owner,
+            ],
             text=True,
         )
         package, version, source, source_version = record.split("\t")
@@ -183,9 +237,15 @@ def ubuntu_notices(binary_paths, output):
         target = output / base / "copyright"
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(Path("/usr/share/doc") / base / "copyright", target)
-        entries.add(f"{base} {version} — https://launchpad.net/ubuntu/+source/{source}/{quote(source_version)}")
+        entries.add(
+            f"{base} {version} — https://launchpad.net/ubuntu/+source/{source}/{quote(source_version)}"
+        )
     if entries:
-        shutil.copytree("/usr/share/common-licenses", output / "common-licenses", ignore=shutil.ignore_patterns("README"))
+        shutil.copytree(
+            "/usr/share/common-licenses",
+            output / "common-licenses",
+            ignore=shutil.ignore_patterns("README"),
+        )
     return sorted(entries)
 
 
@@ -214,7 +274,8 @@ def main():
         "license sets also cover build-time or optional components.\n\n"
         "Generated executables use PyInstaller 6.17.0 under its bootloader exception.\n"
         "https://pyinstaller.org/en/v6.17.0/license.html\n\n"
-        + "\n".join(entries) + "\n"
+        + "\n".join(entries)
+        + "\n"
     )
     (desktop / "THIRD-PARTY-NOTICES.txt").write_text(notice, encoding="utf-8")
 
