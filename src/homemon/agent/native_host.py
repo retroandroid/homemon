@@ -29,6 +29,7 @@ from homemon.agent.firewall import LanRule, firewall_for
 from homemon.agent.local_host import enroll
 from homemon.agent.pairing import store
 from homemon.agent.runner import run
+from homemon.agent.workloads import WorkloadSettings
 
 _SAMPLE = re.compile(r"/v1/devices/[0-9a-f-]{36}/samples\Z")
 _PAIR_STATUS = re.compile(r"/pair/status/[0-9a-f]{24}\Z")
@@ -318,7 +319,12 @@ class NativeHost:
             raise ValueError("Start HomeMon before opening the dashboard.")
         return self._url
 
-    def report(self, stop: Event, on_status: Callable[[str], None]) -> None:
+    def report(
+        self,
+        stop: Event,
+        on_status: Callable[[str], None],
+        workloads: WorkloadSettings | None = None,
+    ) -> None:
         base = self.dashboard_url().split("/#", 1)[0]
         path = self.state / "identity.json"
         with httpx.Client(
@@ -338,6 +344,7 @@ class NativeHost:
             1440,
             stop=stop,
             on_status=on_status,
+            workloads=workloads,
         )
 
     def stop(self) -> None:

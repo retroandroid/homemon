@@ -55,6 +55,10 @@ Open the same app on the other computer and select **Connect this device**.
 Keep HomeMon open on computers that send readings. Click **Create shortcut**
 to add a launcher. Devices that only send readings do not need Docker.
 
+Open **Workloads** in the desktop launcher to turn on Docker container or
+Kubernetes pod monitoring. Select a container or pod under its device in the
+dashboard. See [workload setup and available readings](docs/sensors.md#workload-monitoring).
+
 For a headless Linux install, run `./start lan` on the host. Run `./join`
 with the connection code on a sender. See [deployment](docs/deployment.md),
 [sensors and VMs](docs/sensors.md), and [backups](docs/operations.md).

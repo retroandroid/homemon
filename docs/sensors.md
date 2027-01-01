@@ -86,3 +86,29 @@ memory, network counters and accessible hardware sensors from the host.
 Its root filesystem reading describes the container filesystem and storage
 backing it. Use a host-installed agent for guest inventory, host filesystem
 views, or sensors that require additional host permissions.
+
+## Workload monitoring
+
+Turn on **Monitor Docker containers** from **Workloads** in the desktop
+launcher to use that computer's active Docker context. The agent needs the
+Docker CLI and existing access to the engine. Running containers show CPU,
+memory, memory limit, network byte totals and block I/O byte totals where
+Docker provides them. Stopped containers show their state.
+
+For Kubernetes, enter your existing kubeconfig context and one namespace.
+The agent needs `kubectl` and permission to list `pods` and
+`pods.metrics.k8s.io` in that namespace. Use a namespace-scoped, read-only
+context. Pods show phase, ready containers and restart totals. CPU and
+working-set memory require Metrics Server or a compatible Metrics API
+provider. Kubernetes Metrics API readings do not include network or disk I/O.
+
+Headless agents can opt in using `HOMEMON_MONITOR_DOCKER=1`,
+`HOMEMON_KUBE_CONTEXT` and `HOMEMON_KUBE_NAMESPACE` (defaults to `default`).
+Set these variables on the existing host-installed agent before you start
+it. The Docker Compose quick start does not mount the Docker engine socket
+or the host's kubeconfig. Use an agent running on the host OS to collect
+workloads when the dashboard runs in Compose.
+
+The device picker and the **View** menu list workloads under the device
+reporting them. Up to 64 containers and 64 pods are included per device
+sample. Docker lists running containers first.
