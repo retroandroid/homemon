@@ -12,7 +12,7 @@
     if (supplied && /^[a-f0-9]{64}$/.test(supplied)) sessionStorage.setItem("homemon-setup", supplied);
     setupKey = sessionStorage.getItem("homemon-setup") || supplied || "";
   } catch { setupKey = supplied || ""; }
-  if (supplied) history.replaceState(null, "", location.pathname);
+  if (supplied) window.history.replaceState(null, "", location.pathname);
   el("choose-device").onclick = () => { el("device-role-help").hidden = false; };
   el("pair-unlock").hidden = Boolean(setupKey);
   function rememberHost() {

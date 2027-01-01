@@ -61,6 +61,8 @@ def main() -> None:
                     with sync_playwright() as playwright:
                         browser = playwright.chromium.launch(channel="chrome")
                         page = browser.new_page(locale="en-US")
+                        errors: list[str] = []
+                        page.on("pageerror", lambda error: errors.append(str(error)))
                         page.goto(dashboard)
                         page.get_by_role("button", name="Main host", exact=True).click()
                         for prefix, cpu_unit, memory_label, memory_history in (
@@ -82,6 +84,7 @@ def main() -> None:
                                 memory_history,
                             )
                             assert large - small >= 40, (prefix, small, large)
+                        assert not errors, errors
                         browser.close()
                 finally:
                     stop.set()
