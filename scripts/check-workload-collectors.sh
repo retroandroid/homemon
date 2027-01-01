@@ -51,8 +51,8 @@ for attempt in {1..30}; do
 done
 test -n "$csr"
 kubectl get csr "$csr" -o jsonpath='{.spec.request}' | base64 -d > "$work/node.csr"
-openssl req -in "$work/node.csr" -verify -noout -subject -text > "$work/node-csr.txt"
-grep -F "CN = system:node:$node" "$work/node-csr.txt"
+openssl req -in "$work/node.csr" -verify -noout -subject -nameopt RFC2253 -text > "$work/node-csr.txt"
+grep -Fx "subject=CN=system:node:$node,O=system:nodes" "$work/node-csr.txt"
 grep -F "IP Address:$node_ip" "$work/node-csr.txt"
 kubectl certificate approve "$csr"
 

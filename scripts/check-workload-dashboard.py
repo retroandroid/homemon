@@ -36,10 +36,12 @@ def check_workload(
     print(f"{name}: {cpu.inner_text()} CPU, {ram_text} RAM", flush=True)
 
     history = page.locator("#chart-status")
-    multiple = re.compile(r"^(?:[2-9]|\d{2,}) samples · ")
-    expect(history).to_have_text(multiple, timeout=45_000)
+    multiple = r"^(?:[2-9]|\d{2,}) samples · "
+    expect(history).to_have_text(re.compile(multiple + r"CPU$"), timeout=45_000)
     page.locator("#metric").select_option(label=memory_history)
-    expect(history).to_have_text(multiple, timeout=45_000)
+    expect(history).to_have_text(
+        re.compile(multiple + re.escape(memory_history) + "$"), timeout=45_000
+    )
     page.locator("#back").click()
     return float(ram_text.split()[0].replace(",", ""))
 
