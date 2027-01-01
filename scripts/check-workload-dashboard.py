@@ -84,6 +84,13 @@ def main() -> None:
                                 memory_history,
                             )
                             assert large - small >= 40, (prefix, small, large)
+                        page.get_by_role("button", name="Find devices").click()
+                        pairing = page.locator("#discovery")
+                        expect(
+                            pairing.get_by_role("button", name="Copy connection code")
+                        ).to_be_visible()
+                        pairing.get_by_role("button", name="Close", exact=True).click()
+                        expect(pairing).not_to_be_visible()
                         assert not errors, errors
                         browser.close()
                 finally:
