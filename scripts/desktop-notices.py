@@ -27,6 +27,11 @@ PYTHON_ARCHIVES = {
         "9fd8c385f49d6a6a260a580daf23ff132227e5e4f0147f8fb2b2766b32251c6a",
     ),
 }
+RUST_LICENSES = {
+    "LICENSE-MIT": "b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1",
+    "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+    "COPYRIGHT": "172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af",
+}
 DOCUMENT_NAMES = (
     "LICENSE",
     "LICENCE",
@@ -262,6 +267,15 @@ def main():
     wheels, sboms = wheel_notices(manifest["files"], output / "Python packages")
     entries.extend(wheels)
     entries.extend(wheel_native_sources(sboms, output / "Native wheel dependencies"))
+    rust = output / "Rust standard library"
+    rust.mkdir()
+    for name, digest in RUST_LICENSES.items():
+        url = f"https://raw.githubusercontent.com/rust-lang/rust/1.100.1/{name}"
+        (rust / name).write_bytes(download(url, digest))
+    entries.append(
+        "Rust standard library 1.100.0 and 1.100.1 — "
+        "https://github.com/rust-lang/rust/tags"
+    )
     if sys.platform == "linux":
         entries.extend(ubuntu_notices(manifest["binaries"], output / "Ubuntu packages"))
 
