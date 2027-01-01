@@ -14,6 +14,7 @@ import httpx
 
 from homemon.agent.collectors import Collector, LinuxCollector
 from homemon.agent.windows import WindowsCollector
+from homemon.agent.workloads import WorkloadSettings, collect_workloads
 from homemon.shared.schema import Sample
 
 log = logging.getLogger("homemon.agent")
@@ -85,6 +86,7 @@ def run(
     stop: threading.Event | None = None,
     on_status: Callable[[str], None] | None = None,
     transport_security: ssl.SSLContext | bool = True,
+    workloads: WorkloadSettings | None = None,
 ) -> None:
     validate_url(url)
     if interval < 1:
@@ -98,6 +100,13 @@ def run(
     collector: Collector = (
         WindowsCollector() if platform.system() == "Windows" else LinuxCollector()
     )
+    workload_error = None
+    if workloads is None:
+        try:
+            workloads = WorkloadSettings.from_environment()
+        except ValueError as exc:
+            workload_error = str(exc)
+            workloads = WorkloadSettings()
     buffer = Buffer(state, capacity)
     failures = 0
     dropped_total = 0
@@ -113,6 +122,9 @@ def run(
         ) as client:
             while not stop.is_set():
                 sample = collector.collect()
+                collect_workloads(sample, workloads)
+                if workload_error is not None:
+                    sample.specs["monitor.settings"] = workload_error
                 sample.agent_status.buffer_depth = min(capacity, buffer.depth() + 1)
                 sample.agent_status.buffer_capacity = capacity
                 sample.agent_status.dropped_total = dropped_total

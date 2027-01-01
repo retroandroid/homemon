@@ -15,6 +15,7 @@ import threading
 import tkinter as tk
 import webbrowser
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from tkinter import font, messagebox, ttk
@@ -29,6 +30,7 @@ from homemon.agent.firewall import allow_local_devices
 from homemon.agent.native_host import NativeHost
 from homemon.agent.runner import run
 from homemon.agent.windows import WindowsCollector
+from homemon.agent.workloads import WorkloadSettings
 
 
 def data_dir() -> Path:
@@ -107,6 +109,7 @@ def create_shortcut() -> None:
 def main() -> None:
     directory = data_dir()
     identity = directory / "joined.json"
+    workload_path = directory / "workloads.json"
     ca = directory / "pair-ca.pem"
     frozen_root = getattr(sys, "_MEIPASS", None)
     source_root = (
@@ -185,6 +188,14 @@ def main() -> None:
     current = ""
     close_after_work = False
 
+    def workload_settings() -> WorkloadSettings | None:
+        try:
+            return WorkloadSettings(
+                **json.loads(workload_path.read_text(encoding="utf-8"))
+            )
+        except (OSError, TypeError, ValueError):
+            return None
+
     def shortcut() -> None:
         try:
             create_shortcut()
@@ -249,6 +260,11 @@ def main() -> None:
                 "Send this computer's readings to a HomeMon host.",
                 device_page,
             ),
+            (
+                "Workloads",
+                "Monitor Docker containers or Kubernetes pods.",
+                workload_page,
+            ),
         ):
             row = ttk.Frame(body, style="Card.TFrame", padding=(14, 10))
             row.pack(fill="x", pady=(0, 9))
@@ -262,6 +278,65 @@ def main() -> None:
         button.pack(side="left")
         controls.append(button)
         return button
+
+    def workload_page() -> None:
+        panel(
+            "workloads",
+            "Workloads",
+            "Choose what this computer reports alongside its hardware.",
+        )
+        saved = workload_settings()
+        if saved is None:
+            try:
+                saved = WorkloadSettings.from_environment()
+            except ValueError:
+                saved = WorkloadSettings()
+        docker = tk.BooleanVar(value=saved.docker)
+        context = tk.StringVar(value=saved.kube_context)
+        namespace = tk.StringVar(value=saved.kube_namespace)
+        ttk.Checkbutton(body, text="Monitor Docker containers", variable=docker).pack(
+            anchor="w"
+        )
+        ttk.Label(
+            body, text="Uses the active Docker context.", style="Muted.TLabel"
+        ).pack(anchor="w", pady=(3, 12))
+        fields = ttk.Frame(body)
+        fields.pack(fill="x")
+        fields.columnconfigure(0, weight=1)
+        ttk.Label(fields, text="Kubernetes context").grid(row=0, column=0, sticky="w")
+        ttk.Label(fields, text="Namespace").grid(row=0, column=1, sticky="w")
+        ttk.Entry(fields, textvariable=context).grid(
+            row=1, column=0, sticky="ew", padx=(0, 12)
+        )
+        ttk.Entry(fields, textvariable=namespace, width=16).grid(
+            row=1, column=1, sticky="ew"
+        )
+        ttk.Label(
+            body,
+            text="Leave the context empty to disable pod monitoring.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(5, 12))
+        actions = ttk.Frame(body)
+        actions.pack(fill="x")
+        back_button(actions)
+
+        def save() -> None:
+            try:
+                settings = WorkloadSettings(
+                    docker.get(), context.get().strip(), namespace.get().strip()
+                )
+                pairing.store(
+                    workload_path, json.dumps(asdict(settings)).encode("utf-8")
+                )
+            except (OSError, ValueError) as exc:
+                status.set(str(exc))
+                return
+            home()
+            status.set("Workload settings saved.")
+
+        ttk.Button(actions, text="Save", style="Primary.TButton", command=save).pack(
+            side="left", padx=8
+        )
 
     def device_page() -> None:
         paired = identity.exists()
@@ -311,6 +386,7 @@ def main() -> None:
                     stop=stop,
                     on_status=notify,
                     transport_security=ssl.create_default_context(cafile=str(ca)),
+                    workloads=workload_settings(),
                 )
                 notify("Reporting paused.")
 
@@ -390,6 +466,7 @@ def main() -> None:
                         if message.startswith("Connected")
                         else message
                     ),
+                    workloads=workload_settings(),
                 )
 
             start_job(start)
@@ -536,6 +613,8 @@ def main() -> None:
         host_page()
         root.update()
         device_page()
+        root.update()
+        workload_page()
         root.update()
         if parse_code("https://127.0.0.1:8443 " + "a" * 64)[1] != "a" * 64:
             raise RuntimeError("The desktop could not parse the connection code")

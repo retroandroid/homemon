@@ -70,6 +70,24 @@ function sensorLabel(label, file) {
   return `${names[m[1]]} ${m[2]}${file.endsWith("_average") ? " average" : ""}`;
 }
 
+const subjectTypes = {
+  vm: {
+    name: "Virtual machine", plural: "Virtual machines", icon: "VM",
+    fields: {cpu:"CPU",rss:"Resident RAM",ram:"Assigned RAM",rx:"Adapter receive",tx:"Adapter transmit",read:"Disk reads",write:"Disk writes"},
+    overview: [["Processor","cpu","CPU load · one host core = 100%"],["Resident RAM","rss","Memory used by the VM process"],["Disk reads","read","Read throughput"],["Adapter RX","rx","Received traffic"]],
+  },
+  docker: {
+    name: "Docker container", plural: "Docker containers", icon: "CTR",
+    fields: {cpu:"CPU",ram:"Memory used",ram_limit:"Memory limit",rx_total:"Received total",tx_total:"Sent total",read_total:"Block reads total",write_total:"Block writes total"},
+    overview: [["Processor","cpu","Docker CPU usage"],["Memory used","ram","Docker memory usage"],["Received","rx_total","Network receive total"],["Block reads","read_total","Block I/O total"]],
+  },
+  pod: {
+    name: "Kubernetes pod", plural: "Kubernetes pods", icon: "POD",
+    fields: {cpu:"CPU",memory:"Working set",ready:"Ready containers",restarts:"Restarts"},
+    overview: [["Processor","cpu","Average CPU usage"],["Memory","memory","Pod working set"],["Ready containers","ready","Application containers"],["Restarts","restarts","Application container restarts"]],
+  },
+};
+
 function groups(sample) {
   const result = new Map();
   const specs = sample.specs || {};
@@ -140,10 +158,11 @@ function groups(sample) {
       const id = key.slice(7, split);
       g = group("supply:" + id, id.startsWith("ucsi-") ? "USB-C power" : id, "PWR", raw.scope || "Linux power supply");
       label = key.slice(split + 1);
-    } else if (key.startsWith("vm.")) {
-      const [, id, field] = key.split(".");
-      g = group("vm:" + id, specs[`vm.${id}.name`] || "Virtual machine", "VM", specs[`vm.${id}.state`] || "");
-      label = ({cpu:"CPU",rss:"Resident RAM",ram:"Assigned RAM",rx:"Adapter receive",tx:"Adapter transmit",read:"Disk reads",write:"Disk writes"})[field] || field;
+    } else if (/^(vm|docker|pod)\./.test(key)) {
+      const [kind, id, field] = key.split(".");
+      const type = subjectTypes[kind], prefix = `${kind}.${id}.`;
+      g = group(`${kind}:${id}`, specs[prefix + "name"] || type.name, type.icon, specs[prefix + "state"] || "");
+      label = type.fields[field] || field;
     } else {
       g = other(); label = key;
     }
@@ -181,7 +200,7 @@ function representative(component) {
   return values.find(r => /utilization|power|throughput|fan|resident ram/i.test(r.label)) || values[0];
 }
 
-function overview(sample, vm) {
+function overview(sample, subject) {
   const find = (predicate) => Object.entries(sample.readings || {}).find(predicate)?.[1];
   const cpu = find(([key, r]) => /sensor\.(coretemp|k10temp|zenpower)\./.test(key) && /package id|tdie|tctl/i.test(key) && r.unit === "°C")
     || find(([key, r]) => /sensor\.(coretemp|k10temp|zenpower)\./.test(key) && r.unit === "°C" && r.value != null);
@@ -189,13 +208,8 @@ function overview(sample, vm) {
     || find(([key, r]) => /sensor\.(amdgpu|nvidia)\./.test(key) && r.unit === "°C" && r.value != null);
   const board = find(([key,r]) => /sensor\.(nct\w+|it87\w*)\./.test(key) && /SYSTIN/i.test(key) && r.value != null);
   const memory = sample.readings?.["memory.utilization"];
-  const vmRead = (metric) => sample.readings?.[`vm.${vm}.${metric}`];
-  const items = vm ? [
-    ["Processor", vmRead("cpu"), "CPU load · one host core = 100%"],
-    ["Resident RAM", vmRead("rss"), "Memory used by the VM process"],
-    ["Disk reads", vmRead("read"), "Read throughput"],
-    ["Adapter RX", vmRead("rx"), "Received traffic"],
-  ] : [
+  const items = subject ? subjectTypes[subject.kind].overview.map(([label, field, note]) =>
+    [label, sample.readings?.[subject.prefix + field], note]) : [
     ["Processor", cpu, cpu ? "CPU temperature" : "Temperature unavailable"],
     ["Graphics", gpu, gpu ? "GPU temperature" : "Temperature unavailable"],
     ["Motherboard", board, board ? "System sensor" : "Temperature unavailable"],
@@ -371,19 +385,22 @@ function paintChart(reveal = 1, pulse = 1) {
   ctx.restore();
 }
 
-function render(device, vm, selectFirst = false) {
+function render(device, subject, selectFirst = false) {
   latest = device;
   const sample = device?.latest || {};
   const hostSpecs = sample.specs || {};
-  const vmPrefix = vm ? `vm.${vm}.` : "";
-  $("host-title").textContent = vm ? hostSpecs[vmPrefix + "name"] || "Virtual machine" : device.name;
-  $("host-description").textContent = vm ?
-    [device.name, hostSpecs[vmPrefix + "state"], hostSpecs[vmPrefix + "os"]].filter(Boolean).join("  ·  ") :
-    [hostSpecs.cpu, hostSpecs.motherboard].filter(Boolean).join("  ·  ") || "Waiting for hardware readings";
-  overview(sample, vm);
-  const components = groups(sample).filter(group => vm ? group.id === "vm:" + vm : !group.id.startsWith("vm:"));
+  $("host-title").textContent = subject ? subject.name : device.name;
+  const notices = Object.entries(hostSpecs).filter(([key]) => key.startsWith("monitor.")).map(([, message]) => message);
+  const description = subject ?
+    [device.name, subject.state, subject.description] :
+    [hostSpecs.cpu, hostSpecs.motherboard, ...notices];
+  $("host-description").textContent = description.filter(Boolean).join("  ·  ") || "Waiting for hardware readings";
+  overview(sample, subject);
+  const components = groups(sample).filter(group => subject ?
+    group.id === subject.key : !/^(vm|docker|pod):/.test(group.id));
   if (selectFirst && components.length) selected = components[0].id;
-  labels = new Map(components.flatMap(g => g.readings.filter(r => r.key && (vm || r.value != null)).map(r => [r.key, {...r, label: vm ? r.label : g.title + " · " + r.label}])));
+  labels = new Map(components.flatMap(g => g.readings.filter(r => r.key && (subject || r.value != null)).map(r =>
+    [r.key, {...r, label: subject ? r.label : g.title + " · " + r.label}])));
   const oldMetric = metricMenu.value;
   const options = Array.from(labels, ([key, r]) => option(key, r.label));
   if (JSON.stringify(options.map(o => [o.value,o.text])) !== JSON.stringify(Array.from(metricMenu.options,o => [o.value,o.text]))) {
@@ -391,7 +408,7 @@ function render(device, vm, selectFirst = false) {
     const firstTemp = Array.from(labels).find(([key,r]) => r.unit === "°C" && /package id|tctl|tdie/i.test(key))?.[0]
       || Array.from(labels).find(([,r]) => r.unit === "°C")?.[0];
     metricMenu.value = labels.has(oldMetric) ? oldMetric :
-      (vm && labels.has(vmPrefix + "cpu") ? vmPrefix + "cpu" : firstTemp || labels.keys().next().value || "");
+      (subject && labels.has(subject.prefix + "cpu") ? subject.prefix + "cpu" : firstTemp || labels.keys().next().value || "");
   }
   const auxiliary = g => /^(thermal|supply:|chip:|other|virtual-net)/.test(g.id);
   const focusedComponent = document.activeElement?.dataset?.component;
@@ -430,17 +447,26 @@ async function get(path) {
   if (!response.ok) throw Error(response.status);
   return response.json();
 }
-function virtualMachines(device) {
+function deviceSubjects(device) {
   const specs = device?.latest?.specs || {};
-  return Object.entries(specs)
-    .filter(([key]) => /^vm\.[^.]+\.name$/.test(key))
-    .map(([key, name]) => ({id: key.split(".")[1], name, state: specs[key.replace(/\.name$/, ".state")] || "Unknown"}))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  return Object.entries(specs).flatMap(([key, name]) => {
+    const match = key.match(/^(vm|docker|pod)\.([^.]+)\.name$/);
+    if (!match) return [];
+    const [, kind, id] = match, prefix = `${kind}.${id}.`;
+    return [{
+      kind, id, name, prefix, key: `${kind}:${id}`,
+      state: specs[prefix + "state"] || "Unknown",
+      description: specs[prefix + "description"] || specs[prefix + "os"] || "",
+    }];
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function hrefFor(device, vm = "") {
+function hrefFor(device, subject = "") {
   const route = new URLSearchParams({device});
-  if (vm) route.set("vm", vm);
+  if (subject) {
+    const [kind, id] = subject.split(":");
+    if (Object.hasOwn(subjectTypes, kind) && id) route.set(kind, id);
+  }
   return "#" + route.toString();
 }
 
@@ -467,7 +493,7 @@ function inventoryLink(kind, url, name, description, state) {
     label.append(note);
   }
   const status = document.createElement("span");
-  status.className = state === "Online" || state === "running" ? "picker-state online" : "picker-state";
+  status.className = /^(online|running)$/i.test(state) ? "picker-state online" : "picker-state";
   status.textContent = state;
   link.append(label, status);
   return link;
@@ -475,19 +501,22 @@ function inventoryLink(kind, url, name, description, state) {
 
 function renderInventory() {
   const list = $("device-list");
-  const info = inventory.map(device => [device.id, device.name, device.latest?.specs?.cpu, !!device.revoked, !!device.stale, virtualMachines(device)]);
+  const info = inventory.map(device => [device.id, device.name, device.latest?.specs?.cpu, !!device.revoked, !!device.stale, deviceSubjects(device)]);
   const signature = JSON.stringify(info);
   if (list.dataset.signature !== signature) {
     const focused = list.contains(document.activeElement) ? document.activeElement.href : "";
-    list.replaceChildren(...info.map(([id, name, cpu, revoked, stale, vms]) => {
+    list.replaceChildren(...info.map(([id, name, cpu, revoked, stale, subjects]) => {
       const row = document.createElement("article");
       row.className = "picker-host";
       row.append(inventoryLink("device-link", hrefFor(id), name, cpu, revoked ? "Revoked" : stale ? "Stale" : "Online"));
-      if (vms.length) {
+      for (const [kind, type] of Object.entries(subjectTypes)) {
+        const matching = subjects.filter(subject => subject.kind === kind);
+        if (!matching.length) continue;
         const sub = document.createElement("div");
-        sub.className = "picker-vms";
-        sub.setAttribute("aria-label", "Virtual machines");
-        sub.append(...vms.map(vm => inventoryLink("vm-link", hrefFor(id, vm.id), vm.name, "", vm.state)));
+        sub.className = "picker-subjects";
+        sub.setAttribute("aria-label", type.plural);
+        sub.append(...matching.map(subject => inventoryLink("subject-link", hrefFor(id, subject.key),
+          subject.name, subject.kind === "vm" ? "" : `${type.name} · ${subject.description}`, subject.state)));
         row.append(sub);
       }
       return row;
@@ -495,9 +524,14 @@ function renderInventory() {
     list.dataset.signature = signature;
     if (focused) Array.from(list.querySelectorAll("a")).find(link => link.href === focused)?.focus();
   }
-  $("picker-status").textContent = inventory.length ?
-    `${inventory.length} ${inventory.length === 1 ? "device" : "devices"} · ${info.reduce((count, item) => count + item[5].length, 0)} virtual machines` :
-    "No enrolled devices";
+  const counts = [`${inventory.length} ${inventory.length === 1 ? "device" : "devices"}`];
+  const subjects = info.flatMap(item => item[5]);
+  for (const [kind, type] of Object.entries(subjectTypes)) {
+    const count = subjects.filter(subject => subject.kind === kind).length;
+    const label = count === 1 ? type.name : type.plural;
+    if (count) counts.push(`${count} ${kind === "vm" ? label.toLowerCase() : label}`);
+  }
+  $("picker-status").textContent = inventory.length ? counts.join(" · ") : "No enrolled devices";
 }
 
 function enter(screen, title) {
@@ -551,22 +585,24 @@ function syncRoute() {
     historyRequest++;
     return;
   }
-  const vms = virtualMachines(device);
-  const vm = vms.find(v => v.id === route.get("vm"))?.id || "";
-  const key = device.id + "/" + vm;
+  const subjects = deviceSubjects(device);
+  const subject = subjects.find(item => item.id === route.get(item.kind));
+  const subjectKey = subject?.key || "";
+  const key = device.id + "/" + subjectKey;
   const changed = key !== routeKey;
   if (changed) {
     selected = "";
     metricMenu.value = "";
   }
   routeKey = key;
-  routeSubject = vm;
+  routeSubject = subjectKey;
   if (historyDevice !== device.id) history = [];
   syncOptions(deviceMenu, inventory.map(d => [d.id,d.name]), device.id);
-  syncOptions(subjectMenu, [["", "Host"], ...vms.map(v => [v.id,v.name])], vm);
-  subjectMenu.disabled = vms.length === 0;
-  $("subject").title = vms.length === 0 ? "No VM telemetry in the latest host sample" : "";
-  render(device, vm, changed);
+  syncOptions(subjectMenu, [["", "Host"], ...subjects.map(item =>
+    [item.key, item.kind === "vm" ? item.name : `${subjectTypes[item.kind].name} · ${item.name}`])], subjectKey);
+  subjectMenu.disabled = subjects.length === 0;
+  subjectMenu.title = subjects.length === 0 ? "No VM or workload telemetry in the latest host sample" : "";
+  render(device, subject, changed);
   if (changed) {
     enter("dashboard", "host-title");
     if (history.length) animateChart("reveal");

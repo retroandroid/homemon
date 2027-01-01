@@ -117,14 +117,14 @@ footer { border-top: 1px solid var(--rule); margin-top: 24px; padding: 12px 0 25
 .selectors { display: flex; gap: 10px; flex-wrap: wrap; min-width: 0; }
 #device-list { border-top: 1px solid var(--ink); max-width: 880px; }
 .picker-host { border-bottom: 1px solid var(--rule); }
-.device-link, .vm-link { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 13px 10px; }
-.device-link:hover, .vm-link:hover { background: var(--selection); }
-.device-link strong, .vm-link strong { overflow-wrap: anywhere; }
+.device-link, .subject-link { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 13px 10px; }
+.device-link:hover, .subject-link:hover { background: var(--selection); }
+.device-link strong, .subject-link strong { overflow-wrap: anywhere; }
 .picker-label { display: grid; gap: 3px; min-width: 0; }
 .picker-state { font: 11px var(--mono); color: var(--muted); flex-shrink: 0; }
 .picker-state.online { color: var(--online); }
-.picker-vms { margin: 0 10px 7px 22px; border-left: 1px solid var(--rule); }
-.vm-link { padding-block: 8px; font-size: .84rem; }
+.picker-subjects { margin: 0 10px 7px 22px; border-left: 1px solid var(--rule); }
+.subject-link { padding-block: 8px; font-size: .84rem; }
 .screen.arrive { animation: screen-in 250ms cubic-bezier(.2,.7,.25,1); }
 @keyframes screen-in { from { opacity: .25; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-width: 540px) {
