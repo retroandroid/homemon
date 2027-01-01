@@ -2,21 +2,21 @@
 
 ## Install HomeMon
 
-Windows and Linux desktop downloads are temporarily archived while their
-third-party notices are reviewed. To run HomeMon from source on Linux, clone
-this repository and run `./start` with Docker Compose installed. See the
-[deployment guide](docs/deployment.md) for LAN setup.
+Open **Releases** in the repository sidebar and choose the archive for your
+platform under **Assets**. Each archive includes its third-party notices.
 
-### If you already have the Windows app (x64)
+### Windows (x64)
 
 Extract `homemon-windows-x64.7z`. Windows 11 24H2 and later can open it in File Explorer.
 On older Windows versions, use an archive manager with 7z support. Double-click
 **HomeMon.exe** from the extracted folder.
+If Windows reports a missing Visual C++ runtime, install Microsoft's
+[x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
 The Windows agent reports CPU, RAM, system drive usage and network counters.
 Temperature and vendor-specific GPU sensors require a supported provider.
 
-### If you already have the Linux app (x64)
+### Linux (x64)
 
 Extract `homemon-linux-x64.tar.xz` with your archive manager. Double-click
 **HomeMon**.

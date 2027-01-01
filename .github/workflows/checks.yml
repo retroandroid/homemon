@@ -145,6 +145,8 @@ jobs:
         os: [ubuntu-22.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    env:
+      HOMEMON_DESKTOP_NOTICES: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -159,7 +161,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb fonts-dejavu-core tk8.6 tcl8.6
+          sudo apt-get install -y --no-install-recommends xvfb fonts-dejavu-core tk8.6 tcl8.6 zstd
           python_lib="$(uv run --no-sync python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
           LD_LIBRARY_PATH="/usr/lib/$(gcc -dumpmachine):$python_lib" uv run --no-sync pyinstaller --distpath desktop-dist scripts/desktop.spec
       - name: Build Windows app
@@ -169,7 +171,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           bash scripts/check-desktop-linux.sh desktop-dist/HomeMon
-          tar -cf - -C desktop-dist HomeMon | xz -T2 -9e > homemon-linux-x64.tar.xz
+          tar -cf - -C desktop-dist HomeMon LICENSE THIRD-PARTY-NOTICES.txt 'Third-party licenses' | xz -T2 -9e > homemon-linux-x64.tar.xz
           wc -c desktop-dist/HomeMon homemon-linux-x64.tar.xz
       - name: Host the dashboard without Docker and verify local and LAN telemetry
         if: runner.os == 'Linux'
@@ -191,7 +193,7 @@ jobs:
           $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
           Push-Location desktop-dist
           try {
-            & $sevenZip a -t7z -mx=9 -m0=LZMA2 ../homemon-windows-x64.7z HomeMon.exe
+            & $sevenZip a -t7z -mx=9 -m0=LZMA2 ../homemon-windows-x64.7z HomeMon.exe LICENSE THIRD-PARTY-NOTICES.txt 'Third-party licenses'
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location
@@ -199,6 +201,9 @@ jobs:
           New-Item -ItemType Directory -Path desktop-extracted | Out-Null
           tar.exe -xf homemon-windows-x64.7z -C desktop-extracted
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path 'desktop-extracted/Third-party licenses/CPython/LICENSE.cpython.txt')) {
+            throw 'The Windows archive is missing third-party notices'
+          }
           @'
           from pathlib import PureWindowsPath
           from PyInstaller.archive.readers import CArchiveReader
@@ -207,7 +212,7 @@ jobs:
           names = {PureWindowsPath(name).name.lower() for name in archive.toc}
           system_dlls = sorted(
               name for name in names
-              if name == "ucrtbase.dll" or name.startswith("api-ms-win-")
+              if name == "ucrtbase.dll" or name.startswith(("api-ms-win-", "vcruntime"))
           )
           if system_dlls:
               raise SystemExit(f"Windows system DLLs packaged: {', '.join(system_dlls)}")
@@ -217,7 +222,6 @@ jobs:
           if ($app.ExitCode -ne 0) { exit $app.ExitCode }
           Get-Item desktop-extracted/HomeMon.exe, homemon-windows-x64.7z |
             Select-Object Name, Length
-      # Keep testing the actual archives while desktop downloads are archived.
       - name: Verify the Linux archive across distributions
         if: runner.os == 'Linux'
         run: |
@@ -233,6 +237,8 @@ jobs:
                 bash -ec "$1"
                 work=$(mktemp -d)
                 tar -xJf /dist.tar.xz -C "$work"
+                test -s "$work/THIRD-PARTY-NOTICES.txt"
+                test -s "$work/Third-party licenses/CPython/LICENSE.cpython.txt"
                 bash /check-desktop.sh "$work/HomeMon"
               ' bash "$install" || result=$?
             echo "::endgroup::"
@@ -246,3 +252,10 @@ jobs:
           check_distro fedora:43 'dnf install -y xorg-x11-server-Xvfb dejavu-sans-fonts libXft tar xz' || result=1
           check_distro archlinux:base 'pacman -Syu --noconfirm --needed xorg-server-xvfb ttf-dejavu libxft tar xz' || result=1
           exit "$result"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            homemon-linux-x64.tar.xz
+            homemon-windows-x64.7z
+          if-no-files-found: error
