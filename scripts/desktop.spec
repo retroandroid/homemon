@@ -91,6 +91,13 @@ if os.environ.get("HOMEMON_DESKTOP_NOTICES") == "1":
     manifest = work / "desktop-notice-inputs.json"
     manifest.write_text(json.dumps({
         "files": [source for _, source, _ in entries],
+        "modules": sorted(
+            {name.partition(".")[0] for name, _, _ in a.pure}
+            | {
+                name.replace("\\", "/").split("/", 1)[0].partition(".")[0]
+                for name, _, _ in a.binaries + a.datas
+            }
+        ),
         "binaries": [source for _, source, kind in a.binaries if kind != "SYMLINK"],
     }), encoding="utf-8")
     subprocess.run([

@@ -253,9 +253,11 @@ jobs:
           check_distro archlinux:base 'pacman -Syu --noconfirm --needed xorg-server-xvfb ttf-dejavu libxft tar xz' || result=1
           exit "$result"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name != 'pull_request'
         with:
           name: desktop-${{ matrix.os }}
           path: |
             homemon-linux-x64.tar.xz
             homemon-windows-x64.7z
           if-no-files-found: error
+          retention-days: 7

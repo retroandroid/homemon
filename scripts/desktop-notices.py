@@ -116,16 +116,19 @@ def bundled_python(output):
     return f"CPython 3.12.12 and bundled libraries — {release} ({name})"
 
 
-def wheel_notices(file_paths, output):
+def wheel_notices(file_paths, modules, output):
     used = {Path(path).resolve() for path in file_paths}
+    packages = metadata.packages_distributions()
+    imported = {name for module in modules for name in packages.get(module, ())}
     entries = []
     sboms = []
     for wheel in sorted(
         metadata.distributions(), key=lambda item: item.name.casefold()
     ):
         files = wheel.files or ()
-        if wheel.name.lower() == "homemon" or not any(
-            wheel.locate_file(path).resolve() in used for path in files
+        if wheel.name.lower() == "homemon" or (
+            wheel.name not in imported
+            and not any(wheel.locate_file(path).resolve() in used for path in files)
         ):
             continue
         destination = output / f"{wheel.name}-{wheel.version}"
@@ -156,7 +159,9 @@ def wheel_notices(file_paths, output):
                 target.parent.mkdir(exist_ok=True)
                 shutil.copyfile(wheel.locate_file(path), target)
                 sboms.append(target)
-    if not entries or not sboms:
+    expected = {"alembic", "fastapi", "starlette", "uvicorn", "certifi", "cryptography"}
+    indexed = {entry.split(" ", 1)[0].casefold() for entry in entries}
+    if not expected.issubset(indexed) or not sboms:
         raise ValueError("Desktop wheel inventory is incomplete")
     return entries, sboms
 
@@ -264,7 +269,9 @@ def main():
     root = Path(__file__).resolve().parent.parent
     shutil.copyfile(root / "LICENSE", desktop / "LICENSE")
     entries = [bundled_python(output)]
-    wheels, sboms = wheel_notices(manifest["files"], output / "Python packages")
+    wheels, sboms = wheel_notices(
+        manifest["files"], manifest["modules"], output / "Python packages"
+    )
     entries.extend(wheels)
     entries.extend(wheel_native_sources(sboms, output / "Native wheel dependencies"))
     rust = output / "Rust standard library"
