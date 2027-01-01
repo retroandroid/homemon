@@ -1,3 +1,5 @@
+import json
+import os
 import shutil
 import subprocess
 import sys
@@ -35,19 +37,18 @@ a = Analysis(
     optimize=2,
 )
 if sys.platform == "win32":
-    # Supported Windows versions provide the Universal CRT. PyInstaller can
-    # otherwise copy the build machine's UCRT and API-set DLLs into the app.
+    # Use the installed Microsoft redistributable and Windows' own UCRT.
     a.binaries = [
         entry for entry in a.binaries
         if Path(entry[0]).name.lower() != "ucrtbase.dll"
-        and not Path(entry[0]).name.lower().startswith("api-ms-win-")
+        and not Path(entry[0]).name.lower().startswith(("api-ms-win-", "vcruntime"))
     ]
 
 if sys.platform.startswith("linux"):
     # Keep the desktop's font stack and its transitive libraries together.
     system_font_libraries = (
         "libfontconfig.so", "libfreetype.so", "libexpat.so",
-        "libpng16.so", "libbrotli", "libz.so",
+        "libpng16.so", "libbrotli", "libz.so", "libgcc_s.so",
     )
     a.binaries = [
         entry for entry in a.binaries
@@ -85,6 +86,25 @@ def solid_entry(entry):
 
 
 work = Path(CONF["workpath"])
+if os.environ.get("HOMEMON_DESKTOP_NOTICES") == "1":
+    entries = (*a.pure, *a.binaries, *a.datas)
+    manifest = work / "desktop-notice-inputs.json"
+    manifest.write_text(json.dumps({
+        "files": [source for _, source, _ in entries],
+        "modules": sorted(
+            {name.partition(".")[0] for name, _, _ in a.pure}
+            | {
+                name.replace("\\", "/").split("/", 1)[0].partition(".")[0]
+                for name, _, _ in a.binaries + a.datas
+            }
+        ),
+        "binaries": [source for _, source, kind in a.binaries if kind != "SYMLINK"],
+    }), encoding="utf-8")
+    subprocess.run([
+        sys.executable, str(root / "scripts/desktop-notices.py"),
+        str(manifest), CONF["distpath"],
+    ], check=True)
+
 payload = work / "desktop-payload.tar.xz"
 packed = sorted(entry for entry in a.binaries + a.datas if solid_entry(entry))
 with TemporaryDirectory(dir=work) as temporary, tarfile.open(payload, "w:xz", preset=9) as archive:
