@@ -34,6 +34,15 @@ a = Analysis(
     ],
     optimize=2,
 )
+if sys.platform == "win32":
+    # Supported Windows versions provide the Universal CRT. PyInstaller can
+    # otherwise copy the build machine's UCRT and API-set DLLs into the app.
+    a.binaries = [
+        entry for entry in a.binaries
+        if Path(entry[0]).name.lower() != "ucrtbase.dll"
+        and not Path(entry[0]).name.lower().startswith("api-ms-win-")
+    ]
+
 if sys.platform.startswith("linux"):
     # Keep the desktop's font stack and its transitive libraries together.
     system_font_libraries = (

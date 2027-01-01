@@ -144,7 +144,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -199,57 +199,50 @@ jobs:
           New-Item -ItemType Directory -Path desktop-extracted | Out-Null
           tar.exe -xf homemon-windows-x64.7z -C desktop-extracted
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          from pathlib import PureWindowsPath
+          from PyInstaller.archive.readers import CArchiveReader
+
+          archive = CArchiveReader("desktop-extracted/HomeMon.exe")
+          names = {PureWindowsPath(name).name.lower() for name in archive.toc}
+          system_dlls = sorted(
+              name for name in names
+              if name == "ucrtbase.dll" or name.startswith("api-ms-win-")
+          )
+          if system_dlls:
+              raise SystemExit(f"Windows system DLLs packaged: {', '.join(system_dlls)}")
+          '@ | uv run --no-sync python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $app = Start-Process -FilePath (Resolve-Path desktop-extracted/HomeMon.exe) -ArgumentList '--self-test' -PassThru -Wait
           if ($app.ExitCode -ne 0) { exit $app.ExitCode }
           Get-Item desktop-extracted/HomeMon.exe, homemon-windows-x64.7z |
             Select-Object Name, Length
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: desktop-${{ matrix.os }}
-          path: |
-            homemon-linux-x64.tar.xz
-            homemon-windows-x64.7z
-          if-no-files-found: error
-  desktop-linux-compatibility:
-    needs: desktop
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - distro: Ubuntu 24.04
-            image: ubuntu:24.04
-            install: apt-get update -qq && apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2 xz-utils
-          - distro: Debian 12
-            image: debian:12-slim
-            install: apt-get update -qq && apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxft2 xz-utils
-          - distro: Fedora 43
-            image: fedora:43
-            install: dnf install -y xorg-x11-server-Xvfb dejavu-sans-fonts libXft tar xz
-          - distro: Arch Linux
-            image: archlinux:base
-            install: pacman -Syu --noconfirm --needed xorg-server-xvfb ttf-dejavu libxft tar xz
-    name: Linux desktop / ${{ matrix.distro }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: desktop-ubuntu-22.04
-          path: desktop-dist
-      - name: Run the same archive on a clean Linux distribution
-        env:
-          TEST_IMAGE: ${{ matrix.image }}
-          INSTALL_TEST_DEPS: ${{ matrix.install }}
+      # Keep testing the actual archives while desktop downloads are archived.
+      - name: Verify the Linux archive across distributions
+        if: runner.os == 'Linux'
         run: |
-          docker run --rm \
-            --mount "type=bind,src=$PWD/desktop-dist,dst=/dist,readonly" \
-            --mount "type=bind,src=$PWD/scripts/check-desktop-linux.sh,dst=/check-desktop.sh,readonly" \
-            "$TEST_IMAGE" bash -ec '
-              bash -ec "$1"
-              work=$(mktemp -d)
-              tar -xJf /dist/homemon-linux-x64.tar.xz -C "$work"
-              bash /check-desktop.sh "$work/HomeMon"
-            ' bash "$INSTALL_TEST_DEPS"
+          check_distro() {
+            local image=$1
+            local install=$2
+            echo "::group::Test on $image"
+            local result=0
+            docker run --rm \
+              --mount "type=bind,src=$PWD/homemon-linux-x64.tar.xz,dst=/dist.tar.xz,readonly" \
+              --mount "type=bind,src=$PWD/scripts/check-desktop-linux.sh,dst=/check-desktop.sh,readonly" \
+              "$image" bash -ec '
+                bash -ec "$1"
+                work=$(mktemp -d)
+                tar -xJf /dist.tar.xz -C "$work"
+                bash /check-desktop.sh "$work/HomeMon"
+              ' bash "$install" || result=$?
+            echo "::endgroup::"
+            return "$result"
+          }
+
+          result=0
+          packages='xvfb fonts-dejavu-core libxft2 xz-utils'
+          check_distro ubuntu:24.04 "apt-get update -qq && apt-get install -y --no-install-recommends $packages" || result=1
+          check_distro debian:12-slim "apt-get update -qq && apt-get install -y --no-install-recommends $packages" || result=1
+          check_distro fedora:43 'dnf install -y xorg-x11-server-Xvfb dejavu-sans-fonts libXft tar xz' || result=1
+          check_distro archlinux:base 'pacman -Syu --noconfirm --needed xorg-server-xvfb ttf-dejavu libxft tar xz' || result=1
+          exit "$result"
