@@ -13,6 +13,7 @@ from typing import Any
 
 import psutil
 
+from homemon.agent.windows_sensor_logs import read_latest_sample, sensor_log_setting
 from homemon.agent.workloads import object_list, object_value, run_query
 from homemon.shared.schema import Interface, Reading, Sample
 
@@ -121,7 +122,11 @@ SENSOR_UNITS = {
 
 
 def hardware_sensors(
-    specs: dict[str, str], readings: dict[str, Reading], data: dict[str, Any]
+    specs: dict[str, str],
+    readings: dict[str, Reading],
+    data: dict[str, Any],
+    *,
+    source: str = "LibreHardwareMonitor WMI",
 ) -> None:
     hardware = {
         str(row["Identifier"]): row
@@ -166,7 +171,7 @@ def hardware_sensors(
         readings[f"{prefix}.{key}"] = Reading(
             value=value,
             unit=unit,
-            source="LibreHardwareMonitor WMI",
+            source=source,
             scope=label,
         )
 
@@ -242,6 +247,22 @@ class WindowsCollector:
         if self.adapters:
             specs["graphics"] = ", ".join(self.adapters)
         hardware_sensors(specs, readings, counters)
+        try:
+            folder = sensor_log_setting().read_text(encoding="utf-8").strip()
+            if not re.fullmatch(r"[a-zA-Z]:", PureWindowsPath(folder).drive):
+                raise ValueError("Choose a local LibreHardwareMonitor app folder.")
+            logged = read_latest_sample(Path(folder))
+            hardware_sensors(
+                specs, readings, logged, source="LibreHardwareMonitor sensor log"
+            )
+        except FileNotFoundError:
+            pass
+        except ValueError as exc:
+            specs["monitor.sensors"] = str(exc)
+        except (OSError, UnicodeError):
+            specs["monitor.sensors"] = (
+                "Could not read the selected LibreHardwareMonitor log folder."
+            )
         graphics_load(specs, readings, counters.get("engines"), self.adapters)
 
         try:
