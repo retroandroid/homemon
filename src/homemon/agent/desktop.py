@@ -188,13 +188,16 @@ def main() -> None:
     current = ""
     close_after_work = False
 
-    def workload_settings() -> WorkloadSettings | None:
+    def workload_settings() -> WorkloadSettings:
         try:
             return WorkloadSettings(
                 **json.loads(workload_path.read_text(encoding="utf-8"))
             )
         except (OSError, TypeError, ValueError):
-            return None
+            try:
+                return WorkloadSettings.from_environment(desktop=True)
+            except ValueError:
+                return WorkloadSettings(docker="auto")
 
     def shortcut() -> None:
         try:
@@ -286,19 +289,26 @@ def main() -> None:
             "Choose what this computer reports alongside its hardware.",
         )
         saved = workload_settings()
-        if saved is None:
-            try:
-                saved = WorkloadSettings.from_environment()
-            except ValueError:
-                saved = WorkloadSettings()
-        docker = tk.BooleanVar(value=saved.docker)
+        docker_modes: dict[str, bool | str] = {
+            "Local Docker (automatic)": "auto",
+            "Active Docker context": True,
+            "Off": False,
+        }
+        docker = tk.StringVar(
+            value=next(
+                label for label, value in docker_modes.items() if value == saved.docker
+            )
+        )
         context = tk.StringVar(value=saved.kube_context)
         namespace = tk.StringVar(value=saved.kube_namespace)
-        ttk.Checkbutton(body, text="Monitor Docker containers", variable=docker).pack(
-            anchor="w"
-        )
+        ttk.Label(body, text="Docker monitoring").pack(anchor="w")
+        ttk.Combobox(
+            body, textvariable=docker, values=list(docker_modes), state="readonly"
+        ).pack(fill="x")
         ttk.Label(
-            body, text="Uses the active Docker context.", style="Muted.TLabel"
+            body,
+            text="Select Active Docker context to include a remote engine.",
+            style="Muted.TLabel",
         ).pack(anchor="w", pady=(3, 12))
         fields = ttk.Frame(body)
         fields.pack(fill="x")
@@ -323,7 +333,9 @@ def main() -> None:
         def save() -> None:
             try:
                 settings = WorkloadSettings(
-                    docker.get(), context.get().strip(), namespace.get().strip()
+                    docker_modes[docker.get()],
+                    context.get().strip(),
+                    namespace.get().strip(),
                 )
                 pairing.store(
                     workload_path, json.dumps(asdict(settings)).encode("utf-8")
@@ -629,6 +641,11 @@ def main() -> None:
         ):
             if sample.readings[key].value is None:
                 raise RuntimeError(f"Missing desktop reading: {key}")
+        if platform.system() == "Windows":
+            if not any(key.startswith("cpu.logical") for key in sample.readings):
+                raise RuntimeError("Missing Windows logical CPU readings")
+            if sample.readings["memory.available"].value is None:
+                raise RuntimeError("Missing Windows available memory")
         with TemporaryDirectory(prefix="homemon-launch-test-") as temporary:
             probe = NativeHost(Path(temporary), migrations)
             try:

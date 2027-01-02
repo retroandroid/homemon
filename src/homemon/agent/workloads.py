@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -44,12 +45,14 @@ KUBE_QUANTITIES = {
 
 @dataclass(frozen=True)
 class WorkloadSettings:
-    docker: bool = False
+    docker: bool | str = False
     kube_context: str = ""
     kube_namespace: str = "default"
 
     def __post_init__(self) -> None:
-        if not isinstance(self.docker, bool) or not isinstance(self.kube_context, str):
+        if (type(self.docker) is not bool and self.docker != "auto") or not isinstance(
+            self.kube_context, str
+        ):
             raise ValueError("Invalid Docker or Kubernetes settings.")
         if len(self.kube_context) > 250 or any(
             not char.isprintable() for char in self.kube_context
@@ -61,10 +64,12 @@ class WorkloadSettings:
             raise ValueError("Enter a valid Kubernetes namespace.")
 
     @classmethod
-    def from_environment(cls) -> "WorkloadSettings":
+    def from_environment(cls, *, desktop: bool = False) -> "WorkloadSettings":
+        docker = os.environ.get("HOMEMON_MONITOR_DOCKER")
         return cls(
-            docker=os.environ.get("HOMEMON_MONITOR_DOCKER", "").lower()
-            in {"1", "true"},
+            docker=("auto" if desktop else False)
+            if docker is None
+            else docker.lower() in {"1", "true"},
             kube_context=os.environ.get("HOMEMON_KUBE_CONTEXT", "").strip(),
             kube_namespace=os.environ.get("HOMEMON_KUBE_NAMESPACE", "default").strip(),
         )
@@ -152,9 +157,12 @@ def docker_pair(row: dict[str, Any], key: str) -> tuple[float | None, float | No
     return quantity(first, DOCKER_BYTES), quantity(second, DOCKER_BYTES)
 
 
-def docker_collect(sample: Sample, executable: str) -> None:
+def docker_collect(sample: Sample, executable: str, endpoint: str = "") -> None:
+    options = ("--host", endpoint) if endpoint else ()
     rows = docker_rows(
-        run_query(executable, "ps", "--all", "--no-trunc", "--format", "{{json .}}")
+        run_query(
+            executable, *options, "ps", "--all", "--no-trunc", "--format", "{{json .}}"
+        )
     )
     candidates = [
         row
@@ -165,6 +173,10 @@ def docker_collect(sample: Sample, executable: str) -> None:
     candidates.sort(
         key=lambda row: (row.get("State") != "running", str(row.get("Names")))
     )
+    if not candidates:
+        sample.specs["monitor.docker"] = (
+            "Docker is connected. This engine has no containers."
+        )
     running = [
         row["ID"] for row in candidates[:MAX_WORKLOADS] if row.get("State") == "running"
     ]
@@ -174,6 +186,7 @@ def docker_collect(sample: Sample, executable: str) -> None:
             rows_with_stats = docker_rows(
                 run_query(
                     executable,
+                    *options,
                     "stats",
                     "--no-stream",
                     "--no-trunc",
@@ -355,16 +368,62 @@ def kube_collect(sample: Sample, executable: str, settings: WorkloadSettings) ->
         )
 
 
+def docker_executable() -> str | None:
+    executable = shutil.which("docker")
+    if executable or os.name != "nt":
+        return executable
+    for variable, installation in (
+        ("ProgramFiles", "Docker/Docker"),
+        ("LOCALAPPDATA", "Programs/DockerDesktop"),
+    ):
+        if directory := os.environ.get(variable):
+            candidate = Path(directory) / installation / "resources/bin/docker.exe"
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def local_docker_endpoint(executable: str) -> str:
+    endpoint = (
+        "" if os.environ.get("DOCKER_CONTEXT") else os.environ.get("DOCKER_HOST", "")
+    )
+    if not endpoint:
+        endpoint = json.loads(
+            run_query(
+                executable,
+                "context",
+                "inspect",
+                "--format",
+                "{{json .Endpoints.docker.Host}}",
+            )
+        )
+    if isinstance(endpoint, str) and endpoint.startswith(
+        ("unix:///", "npipe:////./pipe/")
+    ):
+        return endpoint
+    return ""
+
+
 def collect_workloads(sample: Sample, settings: WorkloadSettings) -> None:
     if settings.docker:
         try:
-            if executable := shutil.which("docker"):
-                docker_collect(sample, executable)
+            if executable := docker_executable():
+                if settings.docker == "auto":
+                    if endpoint := local_docker_endpoint(executable):
+                        docker_collect(sample, executable, endpoint)
+                    else:
+                        sample.specs["monitor.docker"] = (
+                            "The active Docker context is remote. Select Active Docker context in Workloads to monitor it."
+                        )
+                else:
+                    docker_collect(sample, executable)
             else:
-                sample.specs["monitor.docker"] = "Docker CLI was not found."
+                sample.specs["monitor.docker"] = (
+                    "Docker CLI was not found on this computer."
+                )
         except (OSError, subprocess.SubprocessError, ValueError):
             sample.specs["monitor.docker"] = (
-                "Docker inventory could not be read. Check the active Docker context and access."
+                "Docker is unavailable. Start Docker on this computer and check engine access."
             )
     if settings.kube_context:
         try:

@@ -184,3 +184,32 @@ def test_limit_bounds_workload_sample(monkeypatch, sample):
     )
     assert "Showing 64 of 69" in sample.specs["monitor.docker"]
     assert len(sample.model_dump_json()) < 1_048_576
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "unix:///var/run/docker.sock",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "ssh://host",
+        "tcp://localhost:2375",
+    ],
+)
+def test_automatic_docker_queries_only_local_sockets(monkeypatch, sample, endpoint):
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setattr(workloads, "docker_executable", lambda: "/fixture/docker")
+    calls = []
+
+    def query(*args):
+        calls.append(args)
+        return json.dumps(endpoint) if args[1] == "context" else ""
+
+    monkeypatch.setattr(workloads, "run_query", query)
+    collect_workloads(sample, WorkloadSettings(docker="auto"))
+    if endpoint.startswith(("unix:", "npipe:")):
+        assert calls[1][1:4] == ("--host", endpoint, "ps")
+        assert "no containers" in sample.specs["monitor.docker"]
+    else:
+        assert len(calls) == 1
+        assert "remote" in sample.specs["monitor.docker"]

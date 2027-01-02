@@ -139,6 +139,9 @@ function groups(sample) {
       g = cpu;
       label = key.replace(/^cpu\./,"").replace(/^logical(\d+)\.utilization$/, "Logical CPU $1 · load");
       if (key === "cpu.power") label = "Package power";
+    } else if (key.startsWith("board.") || key.startsWith("fans.") || key.startsWith("vrm.")) {
+      g = {board, fans, vrm}[key.split(".")[0]];
+      label = key.split(".").at(-1);
     } else if (key.startsWith("gpu.")) {
       const [, id, ...rest] = key.split(".");
       g = group("gpu:" + id, id.startsWith("card") ? "Graphics · " + id : "Graphics", "GPU", specs["gpu." + id] || "");
@@ -146,17 +149,19 @@ function groups(sample) {
     } else if (key.startsWith("memory.")) {
       g = memory; label = key.split(".").at(-1);
     } else if (key.startsWith("storage.root.")) {
-      g = storage; label = "Space used";
+      g = storage; label = key.endsWith(".free") ? "Free space" : "Space used";
     } else if (key.startsWith("storage.")) {
       const [, id, metric] = key.split(".");
-      g = group("disk:" + id, "Storage · " + id, "SSD", specs["storage." + id]?.split(";")[0].replace("model=", "") || "");
-      label = metric === "read_bytes_s" ? "Read throughput" : "Write throughput";
+      const description = specs["storage." + id]?.split(";")[0].replace("model=", "") || "";
+      g = group("disk:" + id, "Storage · " + (id.startsWith("volume") || id.startsWith("sensor") || id === "hostio" ? description || id : id), "SSD", description);
+      label = ({read_bytes_s:"Read throughput",write_bytes_s:"Write throughput",free:"Free space",utilization:"Space used"})[metric] || metric;
     } else if (key.startsWith("power.")) {
-      g = psu; label = "Wall input";
+      g = psu; label = key === "power.wall" ? "Wall input" : key.split(".").at(-1);
     } else if (key.startsWith("supply.")) {
       const split = key.lastIndexOf(".");
       const id = key.slice(7, split);
-      g = group("supply:" + id, id.startsWith("ucsi-") ? "USB-C power" : id, "PWR", raw.scope || "Linux power supply");
+      const title = id === "battery" ? "Battery" : id.startsWith("ucsi-") ? "USB-C power" : id;
+      g = group("supply:" + id, title, "PWR", id === "battery" ? specs["battery.power"] || raw.source : raw.scope);
       label = key.slice(split + 1);
     } else if (/^(vm|docker|pod)\./.test(key)) {
       const [kind, id, field] = key.split(".");
@@ -166,14 +171,18 @@ function groups(sample) {
     } else {
       g = other(); label = key;
     }
-    g.readings.push({...raw, key, label: pretty(label)});
+    g.readings.push({...raw, key, label: raw.source === "LibreHardwareMonitor WMI" ? raw.scope : pretty(label)});
   }
   for (const [key, value] of Object.entries(specs)) {
     if (!key.startsWith("storage.") || key.startsWith("storage.root.")) continue;
     const disk = key.slice(8);
-    const g = group("disk:" + disk, "Storage · " + disk, "SSD", value.split(";")[0].replace("model=", ""));
     const sectors = value.match(/sectors_512B=(\d+)/);
-    if (sectors) g.readings.push({label:"Capacity", value:Number(sectors[1]) * 512, unit:"bytes", source:"Linux block device capacity"});
+    if (!sectors) continue;
+    const g = group("disk:" + disk, "Storage · " + disk, "SSD", value.split(";")[0].replace("model=", ""));
+    g.readings.push({label:"Capacity", value:Number(sectors[1]) * 512, unit:"bytes", source:"Linux block device capacity"});
+  }
+  if (specs.graphics && !Array.from(result.keys()).some(key => key.startsWith("gpu:"))) {
+    group("gpu:inventory", "Graphics", "GPU", specs.graphics, "Windows did not expose a usable GPU counter.");
   }
   for (const i of sample.interfaces || []) {
     const virtual = /^(veth|br-|docker|tailscale|tun|tap|virbr)/.test(i.name);
@@ -200,21 +209,35 @@ function representative(component) {
   return values.find(r => /utilization|power|throughput|fan|resident ram/i.test(r.label)) || values[0];
 }
 
-function overview(sample, subject) {
-  const find = (predicate) => Object.entries(sample.readings || {}).find(predicate)?.[1];
-  const cpu = find(([key, r]) => /sensor\.(coretemp|k10temp|zenpower)\./.test(key) && /package id|tdie|tctl/i.test(key) && r.unit === "°C")
-    || find(([key, r]) => /sensor\.(coretemp|k10temp|zenpower)\./.test(key) && r.unit === "°C" && r.value != null);
-  const gpu = find(([key, r]) => /sensor\.(amdgpu|nvidia)\./.test(key) && /junction/i.test(key) && r.value != null)
-    || find(([key, r]) => /sensor\.(amdgpu|nvidia)\./.test(key) && r.unit === "°C" && r.value != null);
-  const board = find(([key,r]) => /sensor\.(nct\w+|it87\w*)\./.test(key) && /SYSTIN/i.test(key) && r.value != null);
-  const memory = sample.readings?.["memory.utilization"];
-  const items = subject ? subjectTypes[subject.kind].overview.map(([label, field, note]) =>
-    [label, sample.readings?.[subject.prefix + field], note]) : [
-    ["Processor", cpu, cpu ? "CPU temperature" : "Temperature unavailable"],
-    ["Graphics", gpu, gpu ? "GPU temperature" : "Temperature unavailable"],
-    ["Motherboard", board, board ? "System sensor" : "Temperature unavailable"],
-    ["Memory", memory, "System RAM used"],
+function hostOverview(sample) {
+  const readings = sample.readings || {};
+  const find = predicate => Object.entries(readings)
+    .find(([key, reading]) => Number.isFinite(reading.value) && predicate(key, reading))?.[1];
+  const temp = (key, reading, prefix) => key.startsWith(prefix) && reading.unit === "°C";
+  const cpuTemp = find((key,r) => temp(key,r,"cpu.") && /package|die/i.test(r.scope))
+    || find((key,r) => /^sensor\.(coretemp|k10temp|zenpower)\./.test(key) && /package id|tdie|tctl/i.test(key) && r.unit === "°C")
+    || find((key,r) => /^sensor\.(coretemp|k10temp|zenpower)\./.test(key) && r.unit === "°C");
+  const gpuTemp = find((key,r) => /^sensor\.(amdgpu|nvidia)\./.test(key) && /junction/i.test(key) && r.unit === "°C")
+    || find((key,r) => temp(key,r,"gpu.") || /^sensor\.(amdgpu|nvidia)\./.test(key) && r.unit === "°C");
+  const gpuLoad = find((key,r) => /^gpu\..+\.utilization$/.test(key) && r.unit === "%");
+  const board = find((key,r) => temp(key,r,"board.") || /sensor\.(nct\w+|it87\w*)\./.test(key) && /SYSTIN/i.test(key) && r.unit === "°C");
+  const disk = ["Storage", readings["storage.root.utilization"], "System drive used"];
+  const net = (sample.interfaces || []).find(i => Number.isFinite(i.rx_bytes_s) && !/^lo(?:opback)?/i.test(i.name));
+  const alternate = readings["supply.battery.capacity"] ?
+    ["Battery", readings["supply.battery.capacity"], sample.specs?.["battery.power"] || "Charge remaining"] :
+    net ? ["Network", {value:net.rx_bytes_s, unit:"B/s"}, "Receive · " + net.name] :
+    ["CPU clock", readings["cpu.clock"], "Processor frequency"];
+  return [
+    ["Processor", cpuTemp || readings["cpu.utilization"], cpuTemp ? "CPU temperature" : "CPU utilization"],
+    gpuTemp || gpuLoad ? ["Graphics", gpuTemp || gpuLoad, gpuTemp ? "GPU temperature" : "GPU utilization"] : disk,
+    board ? ["Motherboard", board, "System sensor"] : gpuTemp || gpuLoad ? disk : alternate,
+    ["Memory", readings["memory.utilization"], "System RAM used"],
   ];
+}
+
+function overview(sample, subject) {
+  const items = subject ? subjectTypes[subject.kind].overview.map(([label, field, note]) =>
+    [label, sample.readings?.[subject.prefix + field], note]) : hostOverview(sample);
   const strip = $("metrics");
   if (!strip.childElementCount) {
     strip.replaceChildren(...items.map(() => $("metric-template").content.cloneNode(true)));
@@ -601,7 +624,7 @@ function syncRoute() {
   syncOptions(subjectMenu, [["", "Host"], ...subjects.map(item =>
     [item.key, item.kind === "vm" ? item.name : `${subjectTypes[item.kind].name} · ${item.name}`])], subjectKey);
   subjectMenu.disabled = subjects.length === 0;
-  subjectMenu.title = subjects.length === 0 ? "No VM or workload telemetry in the latest host sample" : "";
+  subjectMenu.title = subjects.length === 0 ? "For Docker containers, open Workloads on the device running Docker." : "";
   render(device, subject, changed);
   if (changed) {
     enter("dashboard", "host-title");
