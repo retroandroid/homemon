@@ -49,7 +49,7 @@ Keep HomeMon open while it hosts or reports. Use **Create shortcut** to launch i
 | **Docker containers** | State, CPU, memory, and cumulative network and block I/O |
 | **Kubernetes pods** | Phase, readiness, and restarts. CPU and RAM are available through Metrics Server or a compatible Metrics API |
 
-Open **Workloads** in the launcher to enable Docker monitoring or enter a Kubernetes context and namespace. Use **View** in the dashboard to switch between the host and the workloads it reports. [Workload setup and sensor requirements](docs/sensors.md)
+HomeMon detects a running local Docker engine on the computer running the desktop app. Open **Workloads** to change Docker monitoring or enter a Kubernetes context and namespace. Use **View** in the dashboard to switch between the host and its workloads. [Workload setup and sensor requirements](docs/sensors.md)
 
 ## Headless server
 

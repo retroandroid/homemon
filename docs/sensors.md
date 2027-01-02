@@ -89,9 +89,12 @@ views, or sensors that require additional host permissions.
 
 ## Workload monitoring
 
-Turn on **Monitor Docker containers** from **Workloads** in the desktop
-launcher to use that computer's active Docker context. The agent needs the
-Docker CLI and existing access to the engine. Running containers show CPU,
+The desktop launcher checks the active Docker context for a local engine by
+default. Start Docker Engine or Docker Desktop on the computer that runs the
+containers, then open that computer in the dashboard. To monitor a remote
+context you already control, choose **Active Docker context** under
+**Workloads**. The agent needs the Docker CLI and existing engine access.
+Running containers show CPU,
 memory, memory limit, network byte totals and block I/O byte totals where
 Docker provides them. Stopped containers show their state.
 
@@ -112,3 +115,14 @@ workloads when the dashboard runs in Compose.
 The device picker and the **View** menu list workloads under the device
 reporting them. Up to 64 containers and 64 pods are included per device
 sample. Docker lists running containers first.
+
+## Windows hardware readings
+
+The Windows collector reports CPU usage per logical processor, available and
+used RAM, local fixed drives, battery readings, and disk I/O when Windows
+exposes those counters. It reads processor, motherboard, and graphics names
+from Windows CIM. Supported graphics drivers expose load through WDDM
+performance counters. HomeMon also reads temperatures, fans, and other
+sensors from an existing LibreHardwareMonitor installation when it exposes
+them through WMI. The dashboard uses CPU utilization and other available
+readings when a temperature channel is absent.

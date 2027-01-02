@@ -48,7 +48,7 @@ def check_workload(
 
 def main() -> None:
     settings = WorkloadSettings(
-        docker=True, kube_context="homemon-observer", kube_namespace="homemon-smoke"
+        docker="auto", kube_context="homemon-observer", kube_namespace="homemon-smoke"
     )
     stop = Event()
     with TemporaryDirectory(prefix="homemon-workload-dashboard-") as directory:
