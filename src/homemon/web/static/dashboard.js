@@ -171,7 +171,7 @@ function groups(sample) {
     } else {
       g = other(); label = key;
     }
-    g.readings.push({...raw, key, label: raw.source === "LibreHardwareMonitor WMI" ? raw.scope : pretty(label)});
+    g.readings.push({...raw, key, label: raw.source?.startsWith("LibreHardwareMonitor ") ? raw.scope : pretty(label)});
   }
   for (const [key, value] of Object.entries(specs)) {
     if (!key.startsWith("storage.") || key.startsWith("storage.root.")) continue;

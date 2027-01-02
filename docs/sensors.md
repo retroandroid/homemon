@@ -122,7 +122,18 @@ The Windows collector reports CPU usage per logical processor, available and
 used RAM, local fixed drives, battery readings, and disk I/O when Windows
 exposes those counters. It reads processor, motherboard, and graphics names
 from Windows CIM. Supported graphics drivers expose load through WDDM
-performance counters. HomeMon also reads temperatures, fans, and other
-sensors from an existing LibreHardwareMonitor installation when it exposes
-them through WMI. The dashboard uses CPU utilization and other available
-readings when a temperature channel is absent.
+performance counters. The dashboard uses available readings when a
+temperature channel is absent.
+
+### Temperatures and fans
+
+1. Download the current official [LibreHardwareMonitor release](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest),
+   extract it to a folder you can write to, and open it. Confirm that the
+   temperatures and fan RPM you want appear in the app.
+2. Turn on **Options → Log Sensors** and set **Logging Interval** to **5s**.
+3. In the HomeMon launcher, select **Windows sensors → Choose folder** and
+   choose the folder containing `LibreHardwareMonitor.exe`. Keep both apps
+   running while readings are collected.
+
+HomeMon imports the latest complete row from the local sensor log. Older
+installations that already publish sensors through WMI remain supported.

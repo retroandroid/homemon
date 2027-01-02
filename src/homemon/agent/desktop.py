@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from tkinter import font, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 from uuid import UUID
 
 import httpx
@@ -30,15 +30,13 @@ from homemon.agent.firewall import allow_local_devices
 from homemon.agent.native_host import NativeHost
 from homemon.agent.runner import run
 from homemon.agent.windows import WindowsCollector
+from homemon.agent.windows_sensor_logs import sensor_log_setting
 from homemon.agent.workloads import WorkloadSettings
 
 
 def data_dir() -> Path:
     if platform.system() == "Windows":
-        return (
-            Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
-            / "HomeMon"
-        )
+        return sensor_log_setting().parent
     return (
         Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
         / "homemon"
@@ -252,7 +250,7 @@ def main() -> None:
 
     def home() -> None:
         panel("home", "Set up HomeMon", "Choose what this computer should do.")
-        for title, description, action in (
+        choices = [
             (
                 "Host a dashboard",
                 "Collect readings from this computer and your other devices.",
@@ -268,7 +266,16 @@ def main() -> None:
                 "Monitor Docker containers or Kubernetes pods.",
                 workload_page,
             ),
-        ):
+        ]
+        if platform.system() == "Windows":
+            choices.append(
+                (
+                    "Windows sensors",
+                    "Read temperatures and fans from LibreHardwareMonitor.",
+                    sensor_page,
+                )
+            )
+        for title, description, action in choices:
             row = ttk.Frame(body, style="Card.TFrame", padding=(14, 10))
             row.pack(fill="x", pady=(0, 9))
             ttk.Button(row, text=title, command=action).pack(side="left", padx=(0, 12))
@@ -281,6 +288,56 @@ def main() -> None:
         button.pack(side="left")
         controls.append(button)
         return button
+
+    def sensor_page() -> None:
+        panel(
+            "sensors",
+            "Windows sensors",
+            "In LibreHardwareMonitor, turn on Options → Log Sensors and set Logging Interval to 5 seconds.",
+        )
+        setting = sensor_log_setting()
+        folder = tk.StringVar()
+
+        def read_folder() -> None:
+            try:
+                folder.set(setting.read_text(encoding="utf-8"))
+            except OSError:
+                folder.set("Choose the folder containing LibreHardwareMonitor.exe.")
+
+        def choose() -> None:
+            selected = filedialog.askdirectory(
+                parent=root,
+                mustexist=True,
+                title="Choose the LibreHardwareMonitor app folder",
+            )
+            if not selected:
+                return
+            try:
+                pairing.store(setting, selected.encode("utf-8"))
+                read_folder()
+                status.set("Sensor log folder saved.")
+            except OSError as exc:
+                status.set(str(exc))
+
+        def clear() -> None:
+            try:
+                setting.unlink(missing_ok=True)
+                read_folder()
+                status.set("Sensor log folder cleared.")
+            except OSError as exc:
+                status.set(str(exc))
+
+        read_folder()
+        ttk.Label(body, textvariable=folder, wraplength=490).pack(
+            anchor="w", pady=(0, 14)
+        )
+        actions = ttk.Frame(body)
+        actions.pack(fill="x")
+        back_button(actions)
+        ttk.Button(
+            actions, text="Choose folder", style="Primary.TButton", command=choose
+        ).pack(side="left", padx=8)
+        ttk.Button(actions, text="Clear folder", command=clear).pack(side="left")
 
     def workload_page() -> None:
         panel(
@@ -628,6 +685,9 @@ def main() -> None:
         root.update()
         workload_page()
         root.update()
+        if platform.system() == "Windows":
+            sensor_page()
+            root.update()
         if parse_code("https://127.0.0.1:8443 " + "a" * 64)[1] != "a" * 64:
             raise RuntimeError("The desktop could not parse the connection code")
         collector = (
