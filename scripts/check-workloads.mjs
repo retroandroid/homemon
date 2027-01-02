@@ -30,10 +30,17 @@ const result = runInContext(`
     labels: groups(sample).filter(item => /^(vm|docker|pod):/.test(item.id))
       .map(item => [item.id, item.readings[0].label]).sort(),
     cpu: format(20, "%"),
+    windowsOverview: hostOverview({readings: {
+      "cpu.utilization": {value: 18, unit: "%"},
+      "storage.root.utilization": {value: 62, unit: "%"},
+      "supply.battery.capacity": {value: 78, unit: "%"},
+      "memory.utilization": {value: 43, unit: "%"},
+    }}).map(([name, reading]) => [name, reading?.value]),
   });
 `, context);
 assert.deepEqual(JSON.parse(result), {
   routes: ["#device=host&pod=p", "#device=host&vm=v", "#device=host&docker=c"],
   labels: [["docker:c", "Block reads total"], ["pod:p", "CPU"], ["vm:v", "CPU"]],
   cpu: "20%",
+  windowsOverview: [["Processor", 18], ["Storage", 62], ["Battery", 78], ["Memory", 43]],
 });

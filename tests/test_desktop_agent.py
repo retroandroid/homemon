@@ -116,12 +116,18 @@ def test_linux_shortcut_launches_the_extracted_app_without_a_terminal(
 def test_windows_collector_reads_independent_resources(monkeypatch):
     psutil = windows.psutil
     monkeypatch.setattr(psutil, "boot_time", lambda: 10)
-    monkeypatch.setattr(psutil, "cpu_percent", lambda **_: 13.5)
     monkeypatch.setattr(
-        psutil, "virtual_memory", lambda: SimpleNamespace(total=100, percent=20)
+        psutil, "cpu_percent", lambda **kw: [13.5] if kw.get("percpu") else 13.5
     )
     monkeypatch.setattr(
-        psutil, "disk_usage", lambda _drive: SimpleNamespace(total=1000, percent=30)
+        psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(total=100, percent=20, used=20, available=80),
+    )
+    monkeypatch.setattr(
+        psutil,
+        "disk_usage",
+        lambda _drive: SimpleNamespace(total=1000, percent=30, free=700),
     )
     monkeypatch.setattr(psutil, "cpu_freq", lambda: None)
     monkeypatch.setattr(
@@ -147,7 +153,7 @@ def test_windows_collector_reads_independent_resources(monkeypatch):
     assert sample.readings["cpu.utilization"].value == 13.5
     assert sample.readings["memory.utilization"].value == 20
     assert sample.readings["storage.root.utilization"].value == 30
-    assert sample.readings["cpu.temperature"].value is None
+    assert "cpu.temperature" not in sample.readings
     assert sample.interfaces[0].rx_bytes_s is None
     measured = collector.collect().interfaces[0]
     assert (measured.rx_bytes_s, measured.tx_bytes_s) == (20, 40)
